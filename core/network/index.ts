@@ -3,8 +3,9 @@
  *
  * Prevents immediate TRANSITIONING -> ACTIVE jumps and stale/out-of-order
  * callback restoration. A network change MUST hold traffic in a fail-closed
- * transition window until the tunnel backend explicitly revalidates on the
- * new network identity.
+ * transition window. No public activation method exists in this offline
+ * build: a trusted native handshake-attestation contract is not implemented,
+ * so traffic remains blocked.
  */
 
 import { CoreError, CoreErrorCode, Result, err, ok } from '../errors';
@@ -148,48 +149,6 @@ export class NetworkStateEngine {
     }
     this.state = 'REVALIDATING';
     this.backendRevalidated = false;
-    return ok(this.getSnapshot());
-  }
-
-  /**
-   * Transitions to ACTIVE ONLY after explicit backend handshake revalidation
-   * matching the current active network identity.
-   */
-  public confirmBackendRevalidation(
-    networkId: string,
-    authenticatedHandshakeConfirmed: boolean
-  ): Result<NetworkSnapshot> {
-    if (this.disposed) {
-      return err(new CoreError(CoreErrorCode.RESOURCE_DISPOSED, 'NetworkStateEngine is disposed.'));
-    }
-    if (this.activeNetworkId !== networkId) {
-      return err(
-        new CoreError(
-          CoreErrorCode.STALE_CALLBACK,
-          `Stale revalidation ignored for network "${networkId}" (active="${this.activeNetworkId ?? 'none'}").`
-        )
-      );
-    }
-    if (!authenticatedHandshakeConfirmed) {
-      this.state = 'TRANSITIONING';
-      this.backendRevalidated = false;
-      return err(
-        new CoreError(
-          CoreErrorCode.HANDSHAKE_UNVERIFIED,
-          'Backend revalidation denied without authenticated handshake confirmation.'
-        )
-      );
-    }
-    if (this.state !== 'REVALIDATING' && this.state !== 'TRANSITIONING') {
-      return err(
-        new CoreError(
-          CoreErrorCode.INVALID_STATE_TRANSITION,
-          `Cannot confirm revalidation while network state is ${this.state}.`
-        )
-      );
-    }
-    this.state = 'ACTIVE';
-    this.backendRevalidated = true;
     return ok(this.getSnapshot());
   }
 
