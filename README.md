@@ -9,7 +9,7 @@ CYBER is a modular VPN core project. The public deliverable is a reusable platfo
 Requirements: Node.js 22+ and pnpm 12+.
 
 ```bash
-pnpm add "github:devemahmood1-debug/cipher-core#path:/packages/cyber-core"
+pnpm add "github:devemahmood1-debug/cipher-core#path:/packages/cyber-core" --allow-build="cyber-core@git+https://github.com/devemahmood1-debug/cipher-core.git"
 ```
 
 For reproducible builds, pin a full commit SHA:
