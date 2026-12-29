@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AARAG VPN CORE — Android Manifest Architectural Boundary
+  Least Privilege Principle:
+  - ONLY BIND_VPN_SERVICE, FOREGROUND_SERVICE, FOREGROUND_SERVICE_SPECIAL_USE,
+    ACCESS_NETWORK_STATE, and INTERNET (deferred until live network phase).
+  - No location, contacts, storage, camera, microphone, or advertising IDs.
+  - allowBackup="false" prevents key/config leakage to cloud backup.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.aarag.vpn">
+
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+
+    <application
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:label="AARAG VPN"
+        android:supportsRtl="true">
+
+        <service
+            android:name=".platform.AaragVpnService"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:exported="false"
+            android:foregroundServiceType="systemExempted">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
+                android:value="true" />
+        </service>
+    </application>
+</manifest>

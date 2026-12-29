@@ -1,0 +1,28 @@
+name: AARAG VPN CORE Offline CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: TypeScript typecheck
+        run: npm run lint
+      - name: Build workbench
+        run: npm run build
+      - name: Run full offline test pyramid
+        run: |
+          npx tsx --test tests/unit/core.test.ts tests/integration/lifecycle.test.ts tests/property/invariants.test.ts tests/fuzz/parsers.test.ts tests/adversarial/security.test.ts tests/regression/regressions.test.ts
+      - name: Run mutation invariant verification
+        run: npx tsx tests/mutation/mutation_check.ts
+      - name: Run offline core benchmarks
+        run: npx tsx benchmarks/core.bench.ts
+      - name: Basic secret pattern scan
+        run: "! grep -rnE 'BEGIN (RSA|OPENSSH|EC|PRIVATE) KEY' core/ platform/ protocol/ src/ docs/"

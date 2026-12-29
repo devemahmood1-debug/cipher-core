@@ -1,0 +1,6 @@
+{
+  "name": "AARAG VPN CORE",
+  "description": "Independent, offline-first VPN core architecture, formal state machine, fail-closed security engine, routing/DNS validators, WireGuard boundary, Android Kotlin contracts, and adversarial verification workbench.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

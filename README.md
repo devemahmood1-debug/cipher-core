@@ -1,11 +1,13 @@
-<div align="center">
+# AARAG VPN CORE
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Independent, offline-first VPN core architecture in TypeScript with Android Kotlin `VpnService` architectural boundaries, WireGuard integration contracts, formal Finite State Machine, fail-closed Security Engine, BigInt IPv4/IPv6 Routing & DNS validators, Key Management boundary, and interactive engineering workbench.
 
-  <h1>Built with AI Studio</h2>
+## Run Local Tests & Benchmarks
+```bash
+npx tsx --test tests/unit/core.test.ts tests/integration/lifecycle.test.ts tests/property/invariants.test.ts tests/fuzz/parsers.test.ts tests/adversarial/security.test.ts tests/regression/regressions.test.ts
+npx tsx tests/mutation/mutation_check.ts
+npx tsx benchmarks/core.bench.ts
+```
 
-  <p>The fastest path from prompt to production with Gemini.</p>
-
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+## Non-Production Notice
+This repository operates strictly offline. It does **not** connect to external VPN servers, perform real WireGuard handshakes, or claim verified OS-level leak protection prior to Android device and lab packet-capture testing.
