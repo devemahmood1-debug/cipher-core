@@ -1,18 +1,17 @@
 /**
  * CIPHER-CORE — Security Policy Engine (Default-Deny, Fail-Closed)
  *
- * Remediation guarantees:
- * 1. NO caller-controlled boolean (`isTunnelControlEndpoint`) can bypass
- *    security policy. Control-plane egress requires an unforgeable,
- *    endpoint-scoped, TTL-bound ControlEndpointToken minted by this engine.
- * 2. Every policy is strictly validated on BOTH construction and update.
- * 3. Active protections CANNOT be weakened (downgraded) silently during
- *    updatePolicy() without an explicit authorized downgrade audit record.
- * 4. Unsupported protocols, missing environment state, malformed IPs,
- *    network transitions, TUN loss, and DNS failures all yield DROP.
- * 5. NOTE: This engine evaluates modeled policy decisions in memory. It is
- *    NOT proof of OS-level packet interception until Android VpnService / TUN
- *    integration is implemented and verified on physical devices.
+ * Security guarantees:
+ * 1. No caller-supplied control-plane token or Boolean can bypass packet policy.
+ * 2. Control-plane egress exemptions are intentionally DISABLED until a
+ *    trusted native backend can bind them to an authenticated session.
+ * 3. Every policy is strictly validated on construction and update.
+ * 4. The public API rejects every detected downgrade; it accepts no
+ *    caller-controlled authorization Boolean or reason string.
+ * 5. Missing context, unsupported protocols, network transitions, TUN loss,
+ *    DNS failures, and unhealthy routes fail closed.
+ * 6. This is an in-memory policy model, NOT OS packet filtering or proof of a
+ *    functioning Android VPN.
  */
 
 import { CoreError, CoreErrorCode, Result, err, ok } from '../errors';
@@ -28,20 +27,11 @@ export type PacketProtocol = 'UDP' | 'TCP' | 'DNS' | 'ICMP';
 
 const SUPPORTED_PROTOCOLS: ReadonlySet<string> = new Set(['UDP', 'TCP', 'DNS', 'ICMP']);
 
-export interface ControlEndpointToken {
-  readonly endpointIp: string;
-  readonly port: number;
-  readonly expiresAtMs: number;
-  // Unforgeable internal brand symbol
-  readonly __cipherControlTokenId: string;
-}
-
 export interface OutboundPacketContext {
   readonly destinationIp: string;
   readonly destinationPort?: number;
   readonly protocol: string;
   readonly appPackage?: string;
-  readonly controlToken?: ControlEndpointToken;
 }
 
 export interface SecurityEnvironmentState {
@@ -62,29 +52,13 @@ export interface EnforcementDecision {
   readonly errorCode?: CoreErrorCode;
 }
 
-export interface PolicyUpdateAuth {
-  readonly authorizedDowngrade: boolean;
-  readonly reason: string;
-}
-
-interface InternalTokenRecord {
-  readonly tokenId: string;
-  readonly normalizedIp: string;
-  readonly port: number;
-  readonly expiresAtMs: number;
-  revoked: boolean;
-}
-
 export class SecurityEngine {
   private policy: CorePolicy;
   private readonly diagnostics: DiagnosticsEngine;
-  private readonly issuedTokens = new Map<string, InternalTokenRecord>();
-  private readonly maxIssuedTokens = 16;
-  private readonly clock: () => number;
 
   constructor(
     initialPolicy: CorePolicy = SECURE_DEFAULT_POLICY,
-    options?: { diagnostics?: DiagnosticsEngine; clock?: () => number }
+    options?: { diagnostics?: DiagnosticsEngine }
   ) {
     const validated = validatePolicy(initialPolicy);
     if (!validated.ok) {
@@ -92,7 +66,6 @@ export class SecurityEngine {
     }
     this.policy = validated.value;
     this.diagnostics = options?.diagnostics ?? new DiagnosticsEngine();
-    this.clock = options?.clock ?? (() => Date.now());
   }
 
   public getPolicy(): CorePolicy {
@@ -100,103 +73,32 @@ export class SecurityEngine {
   }
 
   /**
-   * Validates and updates policy. Rejects malformed policies AND rejects any
-   * weakening change (downgrade) unless explicitly authorized and audited.
+   * The public API is deliberately monotonic: it can preserve or strengthen
+   * protection, but can NEVER authorize a downgrade. A future native control
+   * plane must use a separate trusted capability boundary.
    */
-  public updatePolicy(next: unknown, auth?: PolicyUpdateAuth): Result<CorePolicy> {
+  public updatePolicy(next: unknown): Result<CorePolicy> {
     const validated = validatePolicy(next);
-    if (!validated.ok) {
-      return validated;
-    }
+    if (!validated.ok) return validated;
 
     const candidate = validated.value;
     const downgrades = this.detectDowngrades(this.policy, candidate);
-
     if (downgrades.length > 0) {
-      if (!auth?.authorizedDowngrade || !auth.reason?.trim()) {
-        this.diagnostics.log(
-          'SECURITY',
-          'SecurityEngine',
-          `Blocked unauthorized policy downgrade: ${downgrades.join(', ')}`
-        );
-        return err(
-          new CoreError(
-            CoreErrorCode.POLICY_DOWNGRADE_DENIED,
-            `Policy downgrade rejected without explicit authorization: ${downgrades.join(', ')}.`
-          )
-        );
-      }
-
       this.diagnostics.log(
         'SECURITY',
         'SecurityEngine',
-        `Authorized policy downgrade applied: ${downgrades.join(', ')}`,
-        { reason: auth.reason }
+        `Blocked policy downgrade: ${downgrades.join(', ')}`
+      );
+      return err(
+        new CoreError(
+          CoreErrorCode.POLICY_DOWNGRADE_DENIED,
+          `Policy downgrade rejected by the public API: ${downgrades.join(', ')}.`
+        )
       );
     }
 
     this.policy = candidate;
     return ok(this.policy);
-  }
-
-  /**
-   * Mints a narrow, expiring control-plane socket exemption token scoped to
-   * a single validated server endpoint IP and port.
-   */
-  public issueControlEndpointToken(
-    endpointIp: string,
-    port: number,
-    ttlMs = 30_000
-  ): Result<ControlEndpointToken> {
-    const parsed = parseIp(endpointIp);
-    if (!parsed.ok) {
-      return err(new CoreError(CoreErrorCode.INVALID_ENDPOINT, 'Invalid control endpoint IP.'));
-    }
-    if (isLoopbackIp(parsed.value)) {
-      return err(
-        new CoreError(CoreErrorCode.ROUTING_LOOP, 'Loopback control endpoint token forbidden.')
-      );
-    }
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      return err(new CoreError(CoreErrorCode.INVALID_ENDPOINT, 'Invalid control endpoint port.'));
-    }
-    if (!Number.isFinite(ttlMs) || ttlMs < 100 || ttlMs > 300_000) {
-      return err(new CoreError(CoreErrorCode.INVALID_CONFIG, 'Control token TTL must be 100..300000ms.'));
-    }
-
-    // Bound token map size
-    this.pruneExpiredTokens();
-    if (this.issuedTokens.size >= this.maxIssuedTokens) {
-      const oldestKey = this.issuedTokens.keys().next().value;
-      if (oldestKey) this.issuedTokens.delete(oldestKey);
-    }
-
-    const tokenId = this.generateTokenId();
-    const expiresAtMs = this.clock() + ttlMs;
-    const record: InternalTokenRecord = {
-      tokenId,
-      normalizedIp: parsed.value.normalized,
-      port,
-      expiresAtMs,
-      revoked: false,
-    };
-    this.issuedTokens.set(tokenId, record);
-
-    return ok(
-      Object.freeze({
-        endpointIp: parsed.value.normalized,
-        port,
-        expiresAtMs,
-        __cipherControlTokenId: tokenId,
-      })
-    );
-  }
-
-  public revokeAllControlTokens(): void {
-    for (const record of this.issuedTokens.values()) {
-      record.revoked = true;
-    }
-    this.issuedTokens.clear();
   }
 
   /**
@@ -258,40 +160,7 @@ export class SecurityEngine {
       };
     }
 
-    // 6. Narrowly scoped, unforgeable control-plane endpoint exception
-    if (packet.controlToken !== undefined) {
-      const check = this.verifyControlToken(packet.controlToken, dest.normalized, packet.destinationPort);
-      if (!check.ok) {
-        return {
-          verdict: 'DROP',
-          ruleId: 'SEC-005-CONTROL-DENIED',
-          reason: check.error.message,
-          errorCode: check.error.code,
-        };
-      }
-      if (
-        env.network !== 'NONE' &&
-        (env.tunnelState === TunnelState.PREPARING ||
-          env.tunnelState === TunnelState.CONNECTING ||
-          env.tunnelState === TunnelState.HANDSHAKING ||
-          env.tunnelState === TunnelState.RECONNECTING ||
-          env.tunnelState === TunnelState.CONNECTED)
-      ) {
-        return {
-          verdict: 'ALLOW_CONTROL',
-          ruleId: 'SEC-006-VERIFIED-CONTROL-SOCKET',
-          reason: `Verified endpoint-scoped token allows encrypted control socket to ${dest.normalized}:${packet.destinationPort}.`,
-        };
-      }
-      return {
-        verdict: 'DROP',
-        ruleId: 'SEC-005-CONTROL-DENIED',
-        reason: `Control socket denied while tunnel is ${env.tunnelState} or network is NONE.`,
-        errorCode: CoreErrorCode.FAIL_CLOSED_BLOCK,
-      };
-    }
-
-    // 7. Network transition / revalidation protection
+    // 6. Network transition / revalidation protection
     const isTransitioning =
       env.network === 'TRANSITIONING' ||
       env.networkLifecycle === 'TRANSITIONING' ||
@@ -307,7 +176,7 @@ export class SecurityEngine {
       };
     }
 
-    // 8. Offline / no network
+    // 7. Offline / no network
     if (env.network === 'NONE') {
       return {
         verdict: 'DROP',
@@ -317,7 +186,7 @@ export class SecurityEngine {
       };
     }
 
-    // 9. TUN interface loss
+    // 8. TUN interface loss
     if (env.tunInterfaceUp !== true) {
       return {
         verdict: 'DROP',
@@ -327,7 +196,7 @@ export class SecurityEngine {
       };
     }
 
-    // 10. Kill Switch state check
+    // 9. Kill Switch state check
     if (this.policy.killSwitchEnabled && env.tunnelState !== TunnelState.CONNECTED) {
       return {
         verdict: 'DROP',
@@ -435,58 +304,21 @@ export class SecurityEngine {
     };
   }
 
-  private verifyControlToken(
-    token: ControlEndpointToken,
-    normalizedDestIp: string,
-    destPort: number | undefined
-  ): Result<void> {
-    if (!token || typeof token !== 'object' || typeof token.__cipherControlTokenId !== 'string') {
-      return err(
-        new CoreError(
-          CoreErrorCode.CONTROL_EXCEPTION_DENIED,
-          'Forged or malformed control endpoint token rejected.'
-        )
-      );
-    }
-
-    const record = this.issuedTokens.get(token.__cipherControlTokenId);
-    if (!record || record.revoked) {
-      return err(
-        new CoreError(
-          CoreErrorCode.CONTROL_EXCEPTION_DENIED,
-          'Control endpoint token unknown or revoked.'
-        )
-      );
-    }
-    if (this.clock() > record.expiresAtMs) {
-      this.issuedTokens.delete(record.tokenId);
-      return err(
-        new CoreError(
-          CoreErrorCode.CONTROL_EXCEPTION_DENIED,
-          'Control endpoint token expired.'
-        )
-      );
-    }
-    if (record.normalizedIp !== normalizedDestIp || record.port !== destPort) {
-      return err(
-        new CoreError(
-          CoreErrorCode.CONTROL_EXCEPTION_DENIED,
-          'Control endpoint token destination/port mismatch; possible bypass attempt.'
-        )
-      );
-    }
-    return ok(undefined);
-  }
-
   private detectDowngrades(prev: CorePolicy, next: CorePolicy): string[] {
     const out: string[] = [];
     if (prev.killSwitchEnabled && !next.killSwitchEnabled) out.push('killSwitchEnabled:true->false');
     if (prev.ipv4ProtectionEnabled && !next.ipv4ProtectionEnabled) out.push('ipv4ProtectionEnabled:true->false');
     if (prev.ipv6ProtectionEnabled && !next.ipv6ProtectionEnabled) out.push('ipv6ProtectionEnabled:true->false');
     if (prev.dnsThroughTunnel && !next.dnsThroughTunnel) out.push('dnsThroughTunnel:true->false');
+    if (
+      prev.dnsLeakMode === 'STRICT_DROP_ON_FAILURE' &&
+      next.dnsLeakMode !== 'STRICT_DROP_ON_FAILURE'
+    ) out.push('dnsLeakMode:STRICT_DROP_ON_FAILURE->BLOCK_NON_TUNNEL');
     if (prev.blockDuringNetworkTransition && !next.blockDuringNetworkTransition) out.push('blockDuringNetworkTransition:true->false');
     if (!prev.allowLanBypass && next.allowLanBypass) out.push('allowLanBypass:false->true');
     if (prev.tunnelMode === 'FULL_TUNNEL' && next.tunnelMode === 'SPLIT_TUNNEL') out.push('tunnelMode:FULL->SPLIT');
+    const addedExclusions = next.excludedApps.filter((app) => !prev.excludedApps.includes(app));
+    if (addedExclusions.length > 0) out.push(`excludedApps:added:${addedExclusions.join(',')}`);
     return out;
   }
 
