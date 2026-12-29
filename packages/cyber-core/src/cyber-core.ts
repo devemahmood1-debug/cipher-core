@@ -1,4 +1,4 @@
-import { AdapterRegistry, type CompatibilityResult, type EncapsulationAdapterDescriptor, type ProtocolAdapterDescriptor, type TransportAdapterDescriptor, type EncapsulationId, type ProtocolId, type TransportId } from './adapters/index.js';
+import { AdapterRegistry, type AdapterDescriptor, type CompatibilityResult, type EncapsulationAdapterDescriptor, type ProtocolAdapterDescriptor, type TransportAdapterDescriptor, type EncapsulationId, type ProtocolId, type TransportId } from './adapters/index.js';
 import { ConnectionManager, type BackoffConfig } from './connection/index.js';
 import { DnsEngine, type DnsConfig } from './dns/index.js';
 import { CoreError, CoreErrorCode, type Result } from './errors.js';
@@ -41,7 +41,7 @@ export interface CyberCoreDisposeResult {
  * rejected by TunnelEngine until a trusted native attestation bridge exists.
  */
 export class CyberCore {
-  public readonly adapters: AdapterRegistry;
+  private readonly adapterRegistry: AdapterRegistry;
   public readonly diagnostics: DiagnosticsEngine;
   public readonly resources: ResourceManager;
   public readonly tunnel: TunnelEngine;
@@ -55,7 +55,7 @@ export class CyberCore {
   private disposePromise: Promise<CyberCoreDisposeResult> | null = null;
 
   constructor(options: CyberCoreOptions = {}) {
-    this.adapters = new AdapterRegistry();
+    this.adapterRegistry = new AdapterRegistry();
     this.diagnostics = new DiagnosticsEngine(options.diagnostics);
     this.resources = new ResourceManager(
       options.resourceLimits?.maxActiveResources,
@@ -91,17 +91,22 @@ export class CyberCore {
 
   public registerProtocol(descriptor: ProtocolAdapterDescriptor): void {
     this.assertActive();
-    this.adapters.registerProtocol(descriptor);
+    this.adapterRegistry.registerProtocol(descriptor);
   }
 
   public registerTransport(descriptor: TransportAdapterDescriptor): void {
     this.assertActive();
-    this.adapters.registerTransport(descriptor);
+    this.adapterRegistry.registerTransport(descriptor);
   }
 
   public registerEncapsulation(descriptor: EncapsulationAdapterDescriptor): void {
     this.assertActive();
-    this.adapters.registerEncapsulation(descriptor);
+    this.adapterRegistry.registerEncapsulation(descriptor);
+  }
+
+  public listAdapters(): readonly AdapterDescriptor[] {
+    this.assertActive();
+    return this.adapterRegistry.list();
   }
 
   public resolveAdapter(
@@ -110,7 +115,7 @@ export class CyberCore {
     encapsulation?: EncapsulationId
   ): CompatibilityResult {
     this.assertActive();
-    return this.adapters.resolve(protocol, transport, encapsulation);
+    return this.adapterRegistry.resolve(protocol, transport, encapsulation);
   }
 
   public updatePolicy(candidate: unknown): Result<CorePolicy> {
@@ -155,16 +160,37 @@ export class CyberCore {
     this.connection.cancelRetries();
 
     this.disposePromise = (async (): Promise<CyberCoreDisposeResult> => {
-      const tunnel = await this.tunnel.disconnect('CYBER Core disposal');
+      let tunnel: Result<TunnelState> | null = null;
+      let resourceSummary: Awaited<ReturnType<ResourceManager['dispose']>> | null = null;
+      let teardownError: unknown;
+
+      try {
+        tunnel = await this.tunnel.disconnect('CYBER Core disposal');
+      } catch (error) {
+        teardownError = error;
+      }
+
       this.network.dispose();
-      const resources = await this.resources.dispose();
+
+      try {
+        resourceSummary = await this.resources.dispose();
+      } catch (error) {
+        teardownError ??= error;
+      }
+
       this.diagnostics.clearRegisteredSecrets();
+
+      if (teardownError !== undefined) throw teardownError;
+      if (!tunnel || !resourceSummary) {
+        throw new Error('CYBER Core teardown did not complete all required cleanup stages.');
+      }
+
       return Object.freeze({
         tunnel,
         resources: Object.freeze({
-          released: resources.released,
-          failures: resources.failures,
-          errors: Object.freeze([...resources.errors]),
+          released: resourceSummary.released,
+          failures: resourceSummary.failures,
+          errors: Object.freeze([...resourceSummary.errors]),
         }),
       });
     })();
