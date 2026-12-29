@@ -43,9 +43,9 @@ try {
   run('pnpm', ['add', gitSpecifier, `--allow-build=${exactBuildKey}`], consumerRoot);
 
   writeFileSync(join(consumerRoot, 'consumer.mjs'), `import assert from 'node:assert/strict';
-import { AdapterRegistry, parseIp } from 'cyber-core';
+import { CyberCore, parseIp } from 'cyber-core';
 
-const registry = new AdapterRegistry();
+const registry = new CyberCore();
 registry.registerProtocol({
   id: 'git-consumer-wireguard',
   version: '0.1.0',
@@ -63,7 +63,7 @@ registry.registerTransport({
   status: 'IMPLEMENTED_AND_TESTED',
   compatibleProtocols: ['WIREGUARD'],
 });
-assert.equal(registry.resolve('WIREGUARD', 'UDP').executable, false);
+assert.equal(registry.resolveAdapter('WIREGUARD', 'UDP').executable, false);\nawait registry.dispose();
 assert.equal(parseIp('1.1.1.1').ok, true);
 `);
 
