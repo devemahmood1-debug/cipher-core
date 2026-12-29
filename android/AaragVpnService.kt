@@ -10,6 +10,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -23,7 +25,8 @@ import java.util.concurrent.atomic.AtomicReference
  * Non-negotiable contracts:
  * - Zero cryptographic logic inside VpnService.
  * - Zero UI logic inside VpnService.
- * - Serialized lifecycle via Mutex + AtomicReference + generation counter.
+ * - Serialized establish operations via Mutex.
+ * - Atomic TUN install/teardown ordering via lifecycleLock + generation counter.
  * - Fail-closed blocking mode configured via Builder.setBlocking(true).
  * - ACTION_CONNECT returns START_NOT_STICKY and fails closed until a verified
  *   native WireGuard backend and foreground notification pipeline exist.
@@ -33,6 +36,7 @@ class AaragVpnService : VpnService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecycleMutex = Mutex()
+    private val lifecycleLock = Any()
     private val tunRef = AtomicReference<ParcelFileDescriptor?>(null)
     private val sessionGeneration = AtomicLong(0L)
 
@@ -72,9 +76,12 @@ class AaragVpnService : VpnService() {
     }
 
     private fun stopTunnelSafely(reason: String) {
-        // Advance generation so any in-flight establishBlockingTun aborts and closes.
-        sessionGeneration.incrementAndGet()
-        val pfd = tunRef.getAndSet(null)
+        // Generation advance and descriptor detachment are one atomic operation.
+        // A concurrent establish cannot publish a TUN after teardown linearizes.
+        val pfd = synchronized(lifecycleLock) {
+            sessionGeneration.incrementAndGet()
+            tunRef.getAndSet(null)
+        }
         if (pfd != null) {
             try {
                 pfd.close()
@@ -96,9 +103,25 @@ class AaragVpnService : VpnService() {
         dnsResolvers: List<String>,
         allowedAppsExcluded: List<String>,
     ): Result<ParcelFileDescriptor> = lifecycleMutex.withLock {
-        val expectedGen = sessionGeneration.incrementAndGet()
+        val expectedGen = synchronized(lifecycleLock) {
+            sessionGeneration.incrementAndGet()
+        }
         if (mtu !in 1280..1500) {
             return@withLock Result.failure(IllegalArgumentException("Invalid MTU bounds"))
+        }
+        if (!isIpv4Literal(ipv4Address)) {
+            return@withLock Result.failure(IllegalArgumentException("Invalid IPv4 interface address"))
+        }
+        if (ipv6Address != null && !isIpv6Literal(ipv6Address)) {
+            return@withLock Result.failure(IllegalArgumentException("Invalid IPv6 interface address"))
+        }
+        if (dnsResolvers.isEmpty() || dnsResolvers.any { !isIpLiteral(it) }) {
+            return@withLock Result.failure(IllegalArgumentException("DNS resolvers must be numeric IP literals"))
+        }
+        val packagePattern = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
+        if (allowedAppsExcluded.size != allowedAppsExcluded.toSet().size ||
+            allowedAppsExcluded.any { !packagePattern.matches(it) }) {
+            return@withLock Result.failure(IllegalArgumentException("Invalid or duplicate excluded application"))
         }
         try {
             val builder = Builder()
@@ -122,16 +145,22 @@ class AaragVpnService : VpnService() {
             val pfd = builder.establish()
                 ?: return@withLock Result.failure(SecurityException("TUN establish returned null"))
 
-            // Guard against concurrent disconnect/revoke while builder.establish() ran.
-            if (sessionGeneration.get() != expectedGen) {
+            // Check generation and publish the descriptor under the SAME lock
+            // used by stopTunnelSafely(). This closes the old check-then-set race.
+            val installResult = synchronized(lifecycleLock) {
+                if (sessionGeneration.get() != expectedGen) {
+                    false to null
+                } else {
+                    true to tunRef.getAndSet(pfd)
+                }
+            }
+            if (!installResult.first) {
                 runCatching { pfd.close() }
                 return@withLock Result.failure(
                     CancellationException("TUN establish superseded by disconnect/revoke")
                 )
             }
-
-            val previous = tunRef.getAndSet(pfd)
-            if (previous != null) {
+            installResult.second?.let { previous ->
                 runCatching { previous.close() }
             }
             Result.success(pfd)
@@ -142,6 +171,28 @@ class AaragVpnService : VpnService() {
             Result.failure(t)
         }
     }
+
+    private fun isIpv4Literal(value: String): Boolean {
+        val parts = value.split('.')
+        if (parts.size != 4) return false
+        return parts.all { part ->
+            if (part.isEmpty() || part.length > 3 || (part.length > 1 && part.startsWith('0'))) {
+                false
+            } else {
+                val octet = part.toIntOrNull()
+                octet != null && octet in 0..255
+            }
+        }
+    }
+
+    private fun isIpv6Literal(value: String): Boolean {
+        if (!value.contains(':') || value.contains('%') ||
+            !Regex("^[0-9A-Fa-f:.]+$").matches(value)) return false
+        return runCatching { InetAddress.getByName(value) is Inet6Address }.getOrDefault(false)
+    }
+
+    private fun isIpLiteral(value: String): Boolean =
+        isIpv4Literal(value) || isIpv6Literal(value)
 
     companion object {
         const val ACTION_CONNECT = "org.aarag.vpn.action.CONNECT"
