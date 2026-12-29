@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ConnectionManager,
   CoreError,
   CoreErrorCode,
   DEFAULT_BACKOFF_CONFIG,
