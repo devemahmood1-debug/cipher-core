@@ -162,11 +162,26 @@ export class CyberCore {
 
   public registerProtocolAdapter<TConfig>(plugin: ProtocolAdapterPlugin<TConfig>): void {
     this.assertActive();
-    this.adapterRegistry.registerProtocol(plugin.descriptor);
-    this.protocolPlugins.set(
-      plugin.descriptor.protocol,
-      plugin as unknown as ProtocolAdapterPlugin<unknown>
-    );
+    if (!plugin || typeof plugin.validateConfig !== 'function' ||
+        typeof plugin.createBackendDriver !== 'function') {
+      throw new TypeError('Protocol adapter plugin must provide validateConfig and createBackendDriver.');
+    }
+
+    const descriptor: ProtocolAdapterDescriptor = Object.freeze({
+      ...plugin.descriptor,
+      supportedTransports: Object.freeze([...plugin.descriptor.supportedTransports]),
+    });
+    this.adapterRegistry.registerProtocol(descriptor);
+
+    // Snapshot immutable metadata while retaining the plugin's method receiver.
+    // The host application still owns/trusts the plugin implementation itself.
+    const registeredPlugin: ProtocolAdapterPlugin<unknown> = Object.freeze({
+      descriptor,
+      validateConfig: (input: unknown) => plugin.validateConfig(input),
+      createBackendDriver: (config: unknown, context: ProtocolAdapterContext) =>
+        plugin.createBackendDriver(config as TConfig, context),
+    });
+    this.protocolPlugins.set(descriptor.protocol, registeredPlugin);
   }
 
   public validateProtocolConfig(protocol: ProtocolId, input: unknown): Result<unknown> {
