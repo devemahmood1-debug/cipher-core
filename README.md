@@ -6,7 +6,7 @@ CYBER is a modular VPN core project. The public deliverable is a reusable platfo
 
 ## Install CYBER Core from GitHub
 
-Requirements: Node.js 22+ and pnpm 12+.
+Requirements: Node.js 22+ and pnpm 12.7+.
 
 ```bash
 pnpm add "github:devemahmood1-debug/cipher-core#path:/packages/cyber-core" --allow-build="cyber-core@git+https://github.com/devemahmood1-debug/cipher-core.git"
@@ -23,10 +23,12 @@ The package is self-contained under `packages/cyber-core`; its `prepare` script 
 ## API example
 
 ```typescript
-import { AdapterRegistry, parseIp } from 'cyber-core';
+import { CyberCore, parseIp } from 'cyber-core';
 
-const registry = new AdapterRegistry();
+const cyber = new CyberCore();
 const address = parseIp('1.1.1.1');
+const state = cyber.getState();
+await cyber.dispose();
 ```
 
 The adapter registry checks declared protocol/transport/encapsulation compatibility. It never trusts a plugin's self-reported implementation status and always returns `executable: false`. Only a separately verified native backend attestation path may authorize a live session.
@@ -41,7 +43,7 @@ The adapter registry checks declared protocol/transport/encapsulation compatibil
 - `src/` — React/Vite engineering workbench; not a dependency of the published Core package.
 - `tests/` — unit, integration, property, fuzz, adversarial, regression, and mutation tests.
 
-Protocol and transport boundaries are documented in [the support matrix](docs/PROTOCOL_TRANSPORT_SUPPORT_MATRIX.md). The library/application split is specified in [the architecture document](docs/OPEN_SOURCE_LIBRARY_ARCHITECTURE.md).
+Protocol and transport boundaries are documented in [the support matrix](docs/PROTOCOL_TRANSPORT_SUPPORT_MATRIX.md). The library/application split is specified in [the architecture document](docs/OPEN_SOURCE_LIBRARY_ARCHITECTURE.md). The public facade and adapter resolution contract are documented in [CYBER Core API](docs/CYBER_CORE_API.md).
 
 ## Build and verification
 
