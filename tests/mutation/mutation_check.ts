@@ -225,7 +225,9 @@ function runTsxTests(cwd: string, testFiles: readonly string[]): TestRunResult {
   return {
     status: proc.status,
     signal: proc.signal,
-    errorCode: proc.error?.code ?? null,
+    errorCode: proc.error
+      ? ((proc.error as NodeJS.ErrnoException).code ?? proc.error.name)
+      : null,
     durationMs: Math.round(performance.now() - start),
   };
 }
