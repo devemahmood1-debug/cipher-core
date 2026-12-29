@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ConnectionManager,
   CoreError,
   CoreErrorCode,
   DEFAULT_BACKOFF_CONFIG,
@@ -80,57 +79,49 @@ test('Integration: timeout propagates AbortSignal into hung backend stage and cl
   resources.assertNoLeaks();
 });
 
-test('Integration: Wi-Fi -> Cellular switch blocks traffic until backend revalidates new network', async () => {
+test('Integration: network changes remain fail-closed without native handshake attestation', async () => {
   const network = new NetworkStateEngine();
   const resources = new ResourceManager();
   const tunnel = new TunnelEngine({ resources, allowSimulatedBackend: true });
   const sec = new SecurityEngine();
-  const connMgr = new ConnectionManager(tunnel, DEFAULT_BACKOFF_CONFIG, network);
 
   const backend = createSimulatedOfflineBackend();
-  await tunnel.connect(backend);
-  network.onNetworkAvailable({
+  const connected = await tunnel.connect(backend);
+  assert.equal(connected.ok, true);
+
+  const wifi = network.onNetworkAvailable({
     networkId: 'wifi-1',
     interfaceName: 'wlan0',
     transport: 'WIFI',
     osValidated: true,
     callbackSeq: 1,
   });
-  network.confirmBackendRevalidation('wifi-1', true);
-  assert.equal(network.getSnapshot().state, 'ACTIVE');
+  assert.equal(wifi.ok, true);
+  assert.equal(network.getSnapshot().state, 'TRANSITIONING');
+  assert.equal(network.isTrafficBlocked(), true);
 
-  // Switch to cellular
-  network.onNetworkAvailable({
+  const cell = network.onNetworkAvailable({
     networkId: 'cell-2',
     interfaceName: 'rmnet0',
     transport: 'CELLULAR',
     osValidated: true,
     callbackSeq: 2,
   });
-  connMgr.onNetworkLoss();
+  assert.equal(cell.ok, true);
+  assert.equal(network.getSnapshot().state, 'TRANSITIONING');
+  assert.equal(network.isTrafficBlocked(), true);
 
-  const decisionDuringSwitch = sec.evaluatePacket(
-    { destinationIp: '203.0.113.50', protocol: 'TCP' },
-    {
-      tunnelState: tunnel.getState(),
-      tunInterfaceUp: true,
-      dnsHealthy: true,
-      network: 'CELLULAR',
-      networkLifecycle: network.getSnapshot().state,
-      configTampered: false,
-      ipv4RouteHealthy: true,
-      ipv6RouteHealthy: true,
-    }
-  );
-  assert.equal(decisionDuringSwitch.verdict, 'DROP');
-
-  // Reconnect & revalidate on cell-2
-  network.beginRevalidation('cell-2');
+  assert.equal(network.beginRevalidation('cell-2').ok, true);
   await tunnel.disconnect();
-  await tunnel.connect(backend);
-  network.confirmBackendRevalidation('cell-2', true);
+  const reconnected = await tunnel.connect(backend);
+  assert.equal(reconnected.ok, true);
 
-  const afterReval = sec.evaluatePacket(
+  // The simulated backend cannot attest to a real native handshake. Reconnect
+  // therefore does not promote the underlying network to ACTIVE.
+  assert.equal(network.getSnapshot().state, 'REVALIDATING');
+  assert.equal(network.isTrafficBlocked(), true);
+
+  const afterReconnect = sec.evaluatePacket(
     { destinationIp: '203.0.113.50', protocol: 'TCP' },
     {
       tunnelState: tunnel.getState(),
@@ -143,11 +134,11 @@ test('Integration: Wi-Fi -> Cellular switch blocks traffic until backend revalid
       ipv6RouteHealthy: true,
     }
   );
-  assert.equal(afterReval.verdict, 'ALLOW_TUNNEL');
+  assert.equal(afterReconnect.verdict, 'DROP');
+
   await tunnel.disconnect();
   resources.assertNoLeaks();
 });
-
 test('Integration: bounded backoff exhausts cleanly and leaves tunnel FAILED / fail-closed', async () => {
   const resources = new ResourceManager();
   const tunnel = new TunnelEngine({ resources, allowSimulatedBackend: true });
