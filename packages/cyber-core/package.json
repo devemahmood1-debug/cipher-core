@@ -1,0 +1,28 @@
+{
+  "name": "cyber-core",
+  "version": "0.1.0",
+  "description": "Platform-neutral orchestration and security policy core for modular VPN applications.",
+  "type": "module",
+  "sideEffects": false,
+  "license": "Apache-2.0",
+  "main": "./dist/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node ./scripts/build.mjs",
+    "test:smoke": "node ./scripts/smoke-test.mjs"
+  }
+}
