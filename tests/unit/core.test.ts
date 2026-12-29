@@ -199,6 +199,20 @@ test('SecurityEngine: weakening strict DNS failure mode is rejected', () => {
   assert.equal(weakened.ok, false);
   if (!weakened.ok) assert.equal(weakened.error.code, CoreErrorCode.POLICY_DOWNGRADE_DENIED);
 });
+ 
+test('SecurityEngine: enabling DUAL_STACK from a single-stack policy is rejected as a downgrade', () => {
+  const sec = new SecurityEngine({
+    ...SECURE_DEFAULT_POLICY,
+    ipStackMode: 'IPV4_ONLY',
+  });
+  const widened = sec.updatePolicy({
+    ...sec.getPolicy(),
+    ipStackMode: 'DUAL_STACK',
+  });
+  assert.equal(widened.ok, false);
+  if (!widened.ok) assert.equal(widened.error.code, CoreErrorCode.POLICY_DOWNGRADE_DENIED);
+  assert.equal(sec.getPolicy().ipStackMode, 'IPV4_ONLY');
+});
 
 test('SecurityEngine: no public API can mint a control-plane Kill Switch exemption', () => {
   const sec = new SecurityEngine(SECURE_DEFAULT_POLICY);
