@@ -209,9 +209,7 @@ export class AdapterRegistry {
     if (!encapsulationAdapter) {
       return { compatible: false, executable: false, reason: 'UNKNOWN_ENCAPSULATION' };
     }
-    if (!outerTransport ||
-        !encapsulationAdapter.compatibleProtocols.includes(protocol) ||
-        !encapsulationAdapter.underlyingTransports.includes(outerTransport)) {
+    if (!outerTransport) {
       return { compatible: false, executable: false, reason: 'ENCAPSULATION_MISMATCH' };
     }
 
@@ -219,7 +217,9 @@ export class AdapterRegistry {
     if (!outerTransportAdapter) {
       return { compatible: false, executable: false, reason: 'UNKNOWN_TRANSPORT' };
     }
-    if (!outerTransportAdapter.compatibleProtocols.includes(protocol)) {
+    if (!encapsulationAdapter.compatibleProtocols.includes(protocol) ||
+        !encapsulationAdapter.underlyingTransports.includes(outerTransport) ||
+        !outerTransportAdapter.compatibleProtocols.includes(protocol)) {
       return { compatible: false, executable: false, reason: 'ENCAPSULATION_MISMATCH' };
     }
 
