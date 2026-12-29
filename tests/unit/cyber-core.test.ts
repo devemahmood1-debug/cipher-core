@@ -90,6 +90,19 @@ test('CyberCore: missing backend fails closed and cannot mark CONNECTED', async 
   await core.dispose();
 });
 
+test('CyberCore: terminal disposal detaches registered state listeners', async () => {
+  const core = new CyberCore();
+  let notifications = 0;
+  const unsubscribe = core.subscribe(() => {
+    notifications += 1;
+  });
+
+  await core.dispose();
+  assert.equal(notifications, 0);
+  assert.doesNotThrow(unsubscribe);
+  assert.doesNotThrow(unsubscribe);
+});
+
 test('CyberCore: disposal is idempotent, terminal, and releases owned resources', async () => {
   const core = new CyberCore();
   const [first, concurrent] = await Promise.all([core.dispose(), core.dispose()]);
