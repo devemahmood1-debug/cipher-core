@@ -36,6 +36,12 @@ jobs:
       - name: Build workbench bundle
         run: npm run build
 
+      - name: Build standalone CYBER Core package artifact
+        run: npm run build:cyber-core
+
+      - name: Smoke-test built package as an external ESM consumer
+        run: npm run test:cyber-core
+
       - name: Run full offline test pyramid
         run: |
           ./node_modules/.bin/tsx --test \
