@@ -85,7 +85,7 @@ test('FSM: direct transition(CONNECTED) is rejected without internal auth gate',
     reason: string,
     forgedOptions: unknown
   ) => ReturnType<TunnelEngine['transition']>;
-  const res = unsafeTransition(TunnelState.CONNECTED, 'bypass attempt', {
+  const res = unsafeTransition.call(engine, TunnelState.CONNECTED, 'bypass attempt', {
     internalAuthGate: true,
     evidence: {
       authenticated: true,
@@ -168,7 +168,8 @@ test('SecurityEngine: public API rejects downgrades even when caller supplies fo
     next: unknown,
     forgedAuthorization: unknown
   ) => ReturnType<SecurityEngine['updatePolicy']>;
-  const forged = unsafeUpdate(
+  const forged = unsafeUpdate.call(
+    sec,
     { ...SECURE_DEFAULT_POLICY, killSwitchEnabled: false },
     { authorizedDowngrade: true, reason: 'forged by caller' }
   );
