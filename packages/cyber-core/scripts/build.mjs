@@ -20,7 +20,8 @@ function run(command, args) {
 }
 
 rmSync(distRoot, { recursive: true, force: true });
-mkdirSync(distRoot, { recursive: true });\ncopyFileSync(join(repoRoot, 'LICENSE'), join(packageRoot, 'LICENSE'));
+mkdirSync(distRoot, { recursive: true });
+copyFileSync(join(repoRoot, 'LICENSE'), join(packageRoot, 'LICENSE'));
 
 run('esbuild', [
   'core/index.ts',
