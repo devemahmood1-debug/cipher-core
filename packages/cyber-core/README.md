@@ -4,12 +4,12 @@ A reusable, platform-neutral TypeScript core for modular VPN applications.
 
 ## Install from GitHub
 
-Requires Node.js 22+ and pnpm 12+.
+Requires Node.js 22+ and pnpm 12.7+.
 
 Install the package directory directly from this public GitHub monorepo:
 
 ```bash
-pnpm add "github:devemahmood1-debug/cipher-core#path:/packages/cyber-core"
+pnpm add "github:devemahmood1-debug/cipher-core#path:/packages/cyber-core" --allow-build="cyber-core@git+https://github.com/devemahmood1-debug/cipher-core.git"
 ```
 
 For reproducible production builds, pin an immutable commit:
@@ -18,7 +18,7 @@ For reproducible production builds, pin an immutable commit:
 pnpm add "github:devemahmood1-debug/cipher-core#<commit-sha>&path:/packages/cyber-core"
 ```
 
-The package ships its verified ESM runtime and TypeScript declarations under `dist/`, so a Git install does not need to execute build scripts. The source and build output are kept in sync by CI. The package is self-contained; it does not depend on files outside `packages/cyber-core`.
+The package's `prepare` step compiles its self-contained source. pnpm 12 blocks Git dependency build scripts by default, so the install command explicitly allowlists only CYBER Core's repository. This avoids enabling arbitrary dependency install scripts. The package does not depend on files outside `packages/cyber-core`.
 
 ## API example
 
