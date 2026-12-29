@@ -2,8 +2,8 @@
 
 | Component | Status | Notes |
 |---|---|---|
-| `core/tunnel` public CONNECTED guard | `HARDENED; CI VERIFICATION PENDING` | Public transition cannot enter CONNECTED; ECMAScript-private path validates backend evidence. |
-| `core/security` policy updates | `HARDENED; CI VERIFICATION PENDING` | Public API rejects all downgrades, including split-app additions and weaker DNS failure mode. |
+| `core/tunnel` public CONNECTED guard | `HARDENED; CI VERIFICATION PENDING` | Public transition cannot enter CONNECTED; caller-supplied REAL drivers are rejected until native attestation exists; private path validates evidence. |
+| `core/security` policy updates | `HARDENED; CI VERIFICATION PENDING` | Public API rejects all downgrades, including split-app additions, weaker DNS failure mode, and widening a single-stack policy to DUAL_STACK. |
 | Control-plane packet exemption | `DISABLED BY DESIGN` | No public token minting or exception path. Native backend must later own and attest its bootstrap socket separately. |
 | `core/network` activation | `FAIL-CLOSED; NATIVE ATTESTATION NOT IMPLEMENTED` | No public Boolean API can promote network state to ACTIVE. Traffic remains blocked in this offline build. |
 | `core/resources` disposal | `HARDENED; CI VERIFICATION PENDING` | Disposal is terminal; resetCounters cannot reopen a disposed manager. |
