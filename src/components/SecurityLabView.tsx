@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
   ALL_TUNNEL_STATES,
-  ControlEndpointToken,
   IpStackMode,
   NetworkKind,
   NetworkLifecycleState,
@@ -33,9 +32,7 @@ export function SecurityLabView({ lang, tunnelState }: SecurityLabViewProps) {
   const [allowLanBypass, setAllowLanBypass] = useState(false);
 
   const [destIp, setDestIp] = useState('203.0.113.42');
-  const [destPort, setDestPort] = useState(51820);
   const [protocol, setProtocol] = useState<PacketProtocol>('TCP');
-  const [tokenMode, setTokenMode] = useState<'NONE' | 'VALID' | 'FORGED'>('NONE');
   const [downgradeFeedback, setDowngradeFeedback] = useState<string | null>(null);
 
   const engineBundle = useMemo(() => {
@@ -44,29 +41,14 @@ export function SecurityLabView({ lang, tunnelState }: SecurityLabViewProps) {
       ipStackMode,
       allowLanBypass,
     });
-    const minted = engine.issueControlEndpointToken('203.0.113.42', 51820, 60_000);
-    return { engine, validToken: minted.ok ? minted.value : undefined };
+    return { engine };
   }, [ipStackMode, allowLanBypass]);
-
-  const activeToken: ControlEndpointToken | undefined =
-    tokenMode === 'VALID'
-      ? engineBundle.validToken
-      : tokenMode === 'FORGED'
-        ? {
-            endpointIp: destIp,
-            port: destPort,
-            expiresAtMs: Date.now() + 60_000,
-            __cipherControlTokenId: 'forged-ui-token-0000',
-          }
-        : undefined;
 
   const decision = useMemo(() => {
     return engineBundle.engine.evaluatePacket(
       {
         destinationIp: destIp,
-        destinationPort: destPort,
         protocol,
-        controlToken: activeToken,
       },
       {
         tunnelState: envTunnelState,
@@ -82,9 +64,7 @@ export function SecurityLabView({ lang, tunnelState }: SecurityLabViewProps) {
   }, [
     engineBundle,
     destIp,
-    destPort,
     protocol,
-    activeToken,
     envTunnelState,
     tunInterfaceUp,
     dnsHealthy,
@@ -96,7 +76,7 @@ export function SecurityLabView({ lang, tunnelState }: SecurityLabViewProps) {
   ]);
 
   const applyPreset = (
-    preset: 'healthy' | 'tun_drop' | 'handover' | 'ipv6_fail' | 'dns_fail' | 'tamper' | 'control_valid' | 'control_forged'
+    preset: 'healthy' | 'tun_drop' | 'handover' | 'ipv6_fail' | 'dns_fail' | 'tamper'
   ) => {
     setEnvTunnelState(TunnelState.CONNECTED);
     setNetwork('WIFI');
@@ -106,9 +86,7 @@ export function SecurityLabView({ lang, tunnelState }: SecurityLabViewProps) {
     setIpv4RouteHealthy(true);
     setIpv6RouteHealthy(true);
     setConfigTampered(false);
-    setTokenMode('NONE');
     setIpStackMode('DUAL_STACK');
-    setDestPort(51820);
 
     if (preset === 'healthy') {
       setDestIp('203.0.113.42');
@@ -134,18 +112,6 @@ export function SecurityLabView({ lang, tunnelState }: SecurityLabViewProps) {
       setConfigTampered(true);
       setDestIp('203.0.113.42');
       setProtocol('TCP');
-    } else if (preset === 'control_valid') {
-      setEnvTunnelState(TunnelState.CONNECTING);
-      setTunInterfaceUp(false);
-      setDestIp('203.0.113.42');
-      setProtocol('UDP');
-      setTokenMode('VALID');
-    } else if (preset === 'control_forged') {
-      setEnvTunnelState(TunnelState.CONNECTING);
-      setTunInterfaceUp(false);
-      setDestIp('203.0.113.42');
-      setProtocol('UDP');
-      setTokenMode('FORGED');
     }
   };
 
@@ -166,12 +132,12 @@ export function SecurityLabView({ lang, tunnelState }: SecurityLabViewProps) {
     <div className="space-y-6">
       <div className="pb-4 border-b border-slate-200">
         <h1 className="text-xl font-semibold text-slate-900">
-          {isAr ? 'مقيّم سياسات الأمان ورموز التحكم (Fail-Closed)' : 'Security Policy Engine & Scoped Control Tokens'}
+          {isAr ? 'مقيّم سياسات الأمان (Fail-Closed)' : 'Security Policy Engine (Fail-Closed)'}
         </h1>
         <p className="text-sm text-slate-600 mt-1">
           {isAr
-            ? 'تمت إزالة تجاوز boolean؛ مقبس التحكم يحتاج رمز ControlEndpointToken صادراً من المحرك ومربوطاً بعنوان ومنفذ وTTL.'
-            : 'Boolean bypass removed. Control egress requires an engine-minted, endpoint+port+TTL-scoped ControlEndpointToken.'}
+            ? 'لا توجد استثناءات تحكم عامة في هذه المرحلة؛ جميع قرارات المرور العادي تخضع لسياسة الحظر الافتراضي.'
+            : 'Public control-plane exemptions are disabled in this offline build; ordinary traffic follows default-deny policy.'}
         </p>
       </div>
 
@@ -183,8 +149,6 @@ export function SecurityLabView({ lang, tunnelState }: SecurityLabViewProps) {
           { id: 'ipv6_fail', label: isAr ? 'فشل IPv6' : 'IPv6 Fail' },
           { id: 'dns_fail', label: isAr ? 'فشل DNS' : 'DNS Fail' },
           { id: 'tamper', label: isAr ? 'تلاعب' : 'Tampered' },
-          { id: 'control_valid', label: isAr ? 'رمز تحكم صالح' : 'Valid Token' },
-          { id: 'control_forged', label: isAr ? 'رمز تحكم مزوّر' : 'Forged Token' },
         ].map((p) => (
           <button
             key={p.id}
@@ -249,7 +213,7 @@ export function SecurityLabView({ lang, tunnelState }: SecurityLabViewProps) {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <h2 className="text-sm font-semibold text-slate-900">
-            {isAr ? 'سياق الحزمة ورمز التحكم' : 'Packet Context & Control Token'}
+            {isAr ? 'سياق الحزمة' : 'Packet Context'}
           </h2>
           <div className="grid grid-cols-3 gap-3">
             <div className="col-span-2">
@@ -265,22 +229,9 @@ export function SecurityLabView({ lang, tunnelState }: SecurityLabViewProps) {
                 className="w-full px-3 py-2 font-mono text-xs bg-white border border-slate-300 rounded-lg"
               />
             </div>
-            <div>
-              <label htmlFor="sec-port" className="block text-xs font-medium text-slate-700 mb-1">
-                {isAr ? 'المنفذ' : 'Port'}
-              </label>
-              <input
-                id="sec-port"
-                type="number"
-                value={destPort}
-                onChange={(e) => setDestPort(Number(e.target.value) || 0)}
-                dir="ltr"
-                className="w-full px-3 py-2 font-mono text-xs bg-white border border-slate-300 rounded-lg"
-              />
-            </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="sec-proto" className="block text-xs font-medium text-slate-700 mb-1">
                 {isAr ? 'البروتوكول' : 'Protocol'}
@@ -312,22 +263,6 @@ export function SecurityLabView({ lang, tunnelState }: SecurityLabViewProps) {
                 <option value="DUAL_STACK">DUAL_STACK</option>
                 <option value="IPV4_ONLY">IPV4_ONLY</option>
                 <option value="IPV6_ONLY">IPV6_ONLY</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="sec-token" className="block text-xs font-medium text-slate-700 mb-1">
-                {isAr ? 'رمز التحكم' : 'Control Token'}
-              </label>
-              <select
-                id="sec-token"
-                value={tokenMode}
-                onChange={(e) => setTokenMode(e.target.value as typeof tokenMode)}
-                dir="ltr"
-                className="w-full px-3 py-2 font-mono text-xs bg-white border border-slate-300 rounded-lg"
-              >
-                <option value="NONE">NONE</option>
-                <option value="VALID">VALID (203.0.113.42:51820)</option>
-                <option value="FORGED">FORGED</option>
               </select>
             </div>
           </div>
