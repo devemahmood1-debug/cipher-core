@@ -151,6 +151,22 @@ test('P-256 native attestation: rejects a different signing key ID', async () =>
   assert.equal(result.ok, false);
 });
 
+test('P-256 native attestation: rejects freshness policy arithmetic overflow', async () => {
+  const pair = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const spki = new Uint8Array(await globalThis.crypto.subtle.exportKey('spki', pair.publicKey));
+  await assert.rejects(
+    () => P256NativeAttestationVerifier.fromSpki(spki, {
+      maxAgeMs: Number.MAX_SAFE_INTEGER,
+      maxFutureSkewMs: 1,
+    }),
+    /freshness policy is invalid/
+  );
+});
+
 test('P-256 native attestation: rejects malformed payloads without throwing', async () => {
   const { verifier, context, evidence } = await fixture();
   const malformed = {
