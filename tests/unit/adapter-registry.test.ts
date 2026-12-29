@@ -43,18 +43,19 @@ test('AdapterRegistry: separates protocol, transport, and encapsulation axes', (
     transport: 'TCP',
     mode: 'STREAM',
     status: 'ARCHITECTURE_ONLY',
-    compatibleProtocols: ['OPENVPN'],
+    compatibleProtocols: ['OPENVPN', 'WIREGUARD'],
   });
   assert.deepEqual(registry.resolve('WIREGUARD', 'TCP'), {
     compatible: false,
     executable: false,
     reason: 'PROTOCOL_TRANSPORT_MISMATCH',
   });
-  assert.deepEqual(registry.resolve('WIREGUARD', 'UDP', 'WSTUNNEL'), {
+  assert.deepEqual(registry.resolve('WIREGUARD', 'UDP', 'WSTUNNEL', 'TCP'), {
     compatible: false,
     executable: false,
-    reason: 'ENCAPSULATION_MISMATCH',
+    reason: 'COMPATIBLE_BUT_NOT_ATTESTED',
   });
+  assert.deepEqual(registry.resolve('WIREGUARD', 'UDP', 'WSTUNNEL'), {\n    compatible: false,\n    executable: false,\n    reason: 'ENCAPSULATION_MISMATCH',\n  });
 });
 
 test('AdapterRegistry: rejects duplicate protocol registrations', () => {
