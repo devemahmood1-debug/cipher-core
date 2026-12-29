@@ -199,7 +199,8 @@ export class P256NativeAttestationVerifier {
     }
     if (!policy || typeof policy !== 'object' ||
         !Number.isSafeInteger(policy.maxAgeMs) || policy.maxAgeMs <= 0 ||
-        !Number.isSafeInteger(policy.maxFutureSkewMs) || policy.maxFutureSkewMs < 0) {
+        !Number.isSafeInteger(policy.maxFutureSkewMs) || policy.maxFutureSkewMs < 0 ||
+        policy.maxAgeMs > Number.MAX_SAFE_INTEGER - policy.maxFutureSkewMs) {
       throw new CoreError(CoreErrorCode.INVALID_CONFIG, 'Native attestation freshness policy is invalid.');
     }
     if (!(publicKeySpki instanceof Uint8Array) || publicKeySpki.length === 0 || publicKeySpki.length > 1024) {
