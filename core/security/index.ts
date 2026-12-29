@@ -314,6 +314,9 @@ export class SecurityEngine {
       prev.dnsLeakMode === 'STRICT_DROP_ON_FAILURE' &&
       next.dnsLeakMode !== 'STRICT_DROP_ON_FAILURE'
     ) out.push('dnsLeakMode:STRICT_DROP_ON_FAILURE->BLOCK_NON_TUNNEL');
+    if (prev.ipStackMode !== 'DUAL_STACK' && next.ipStackMode === 'DUAL_STACK') {
+      out.push(`ipStackMode:${prev.ipStackMode}->DUAL_STACK`);
+    }
     if (prev.blockDuringNetworkTransition && !next.blockDuringNetworkTransition) out.push('blockDuringNetworkTransition:true->false');
     if (!prev.allowLanBypass && next.allowLanBypass) out.push('allowLanBypass:false->true');
     if (prev.tunnelMode === 'FULL_TUNNEL' && next.tunnelMode === 'SPLIT_TUNNEL') out.push('tunnelMode:FULL->SPLIT');
