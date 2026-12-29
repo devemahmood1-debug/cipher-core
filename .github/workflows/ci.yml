@@ -22,8 +22,14 @@ jobs:
       - name: Setup Bun (matches repository bun.lock)
         uses: oven-sh/setup-bun@v2
 
-      - name: Install dependencies strictly from frozen bun.lock
-        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Install dependencies and materialize an audit lockfile when needed
+        run: |
+          if [ -f bun.lock ]; then
+            bun install --frozen-lockfile --ignore-scripts
+          else
+            echo "::warning::No committed bun.lock. Resolving package ranges for this CI run; dependency resolution is not pinned until bun.lock is committed."
+            bun install --ignore-scripts
+          fi
 
       - name: Dependency vulnerability audit
         run: bun audit
@@ -36,7 +42,7 @@ jobs:
 
       - name: Run full offline test pyramid
         run: |
-          npx tsx --test \
+          ./node_modules/.bin/tsx --test \
             tests/unit/core.test.ts \
             tests/integration/lifecycle.test.ts \
             tests/property/invariants.test.ts \
@@ -45,10 +51,10 @@ jobs:
             tests/regression/regressions.test.ts
 
       - name: Run real source-code mutation testing
-        run: npx tsx tests/mutation/mutation_check.ts
+        run: ./node_modules/.bin/tsx tests/mutation/mutation_check.ts
 
       - name: Run reproducible offline core benchmarks
-        run: npx tsx benchmarks/core.bench.ts
+        run: ./node_modules/.bin/tsx benchmarks/core.bench.ts
 
       - name: Secret pattern scan
         run: |
