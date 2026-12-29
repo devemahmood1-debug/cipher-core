@@ -1,32 +1,55 @@
-# CYBER Core package
+# CYBER Core
 
-This directory builds the platform-neutral CYBER Core entry point from the canonical `../../core` source tree.
+A reusable, platform-neutral TypeScript core for modular VPN applications.
 
-## Scope
+## Install from GitHub
 
-Included: lifecycle coordination, policy validation, routing/DNS planning contracts, diagnostics, resource management, key/config validation helpers, and adapter metadata/compatibility contracts.
+Requires Node.js 22+ and pnpm 12+.
 
-Excluded: Android APIs, TUN/socket implementation, live VPN protocol engines, UI/React, app-specific server catalogs, and credentials.
-
-## Current support truth
-
-The current WireGuard adapter is configuration validation only. WireGuard session execution returns `BACKEND_NOT_IMPLEMENTED`. IKEv2/IPsec, OpenVPN, UDP/TCP live transports, TLS/WebSocket and WSTunnel are not implemented by this package. The adapter registry validates declared compatibility only and never attests an adapter or enables execution.
-
-## Build and smoke test
-
-From the repository root:
+Install the package directory directly from this public GitHub monorepo:
 
 ```bash
-node packages/cyber-core/scripts/build.mjs
-node packages/cyber-core/scripts/smoke-test.mjs
+pnpm add "github:devemahmood1-debug/cipher-core#path:/packages/cyber-core"
 ```
 
-The build bundles runtime JavaScript as ESM and emits TypeScript declarations. It has no runtime dependencies.
+For reproducible production builds, pin an immutable commit:
 
-## Distribution status
+```bash
+pnpm add "github:devemahmood1-debug/cipher-core#<commit-sha>&path:/packages/cyber-core"
+```
 
-This is an internal package directory inside the CYBER engineering repository. It is not yet independently installable from a GitHub URL because npm Git dependencies resolve the repository root, whose manifest intentionally remains private and includes the engineering workbench. Standalone GitHub installation requires extracting this package into its own public repository (or publishing it to a registry) and verifying installation from a clean consumer project. Do not use a moving branch as a production dependency.
+The package's `prepare` lifecycle builds its ESM runtime and TypeScript declarations from the source contained in this directory. The package is self-contained; it does not depend on files outside `packages/cyber-core`.
 
-## Platform support
+## API example
 
-The runtime entry point is platform-neutral TypeScript/JavaScript. A real VPN connection requires separately implemented and verified protocol and platform adapters. This package alone does not establish a VPN tunnel or provide leak protection.
+```typescript
+import { AdapterRegistry, parseIp } from 'cyber-core';
+
+const registry = new AdapterRegistry();
+const address = parseIp('1.1.1.1');
+```
+
+The registry currently validates declared compatibility only. It never trusts a plugin's self-reported implementation status and always returns `executable: false`. Real VPN execution requires a separately verified native backend and attestation path.
+
+## Included
+
+- Tunnel lifecycle and state machine.
+- Security and policy validation.
+- Routing and DNS planning/validation.
+- Key and server configuration validation helpers.
+- Diagnostics and resource lifecycle management.
+- Protocol/transport/encapsulation compatibility metadata contracts.
+
+## Not included yet
+
+No live WireGuard, OpenVPN, or IKEv2/IPsec engine is bundled. UDP/TCP sockets, TLS/WebSocket, WSTunnel, Android VpnService/TUN, OS routes, and DNS installation are not implemented by this library. A descriptor or configuration validator is not proof of an operational VPN.
+
+## Development
+
+```bash
+pnpm install
+pnpm build
+pnpm test:smoke
+```
+
+Runtime dependencies: none. Build-time dependency: TypeScript.
