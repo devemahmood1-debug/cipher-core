@@ -1,22 +1,21 @@
-# Implementation Status Matrix — CIPHER-CORE
+# Implementation Status Matrix — CYBER / CIPHER-CORE
 
 | Component | Status | Notes |
 |---|---|---|
-| `core/tunnel` (9-state FSM + backend/handshake gates) | `IMPLEMENTED AND VERIFIED` | Offline Node.js tests + real source mutation |
-| `core/security` (`ControlEndpointToken` + anti-downgrade) | `IMPLEMENTED AND VERIFIED` | In-memory modeled policy evaluator only |
-| `core/network` (`NetworkStateEngine` + revalidation gate) | `IMPLEMENTED AND VERIFIED` | Rejects stale callbacks & premature `ACTIVE` |
-| `core/routing` (BigInt IPv4/IPv6 CIDR + loop check) | `IMPLEMENTED AND VERIFIED` | Offline validation only |
-| `core/dns` (fail-closed + SHA-256 digest) | `IMPLEMENTED AND VERIFIED` | Offline validation only |
-| `core/server` (`TrustRootStore` + Ed25519 verification) | `IMPLEMENTED AND VERIFIED` | Verified on Node v22 WebCrypto |
-| `core/keys` (fail-closed prod + honest dev slots) | `IMPLEMENTED AND VERIFIED` | No fake random public keys; best-effort JS zeroize |
-| `core/resources` (bounded history + dispose + errors) | `IMPLEMENTED AND VERIFIED` | Offline tests + mutation |
-| `core/diagnostics` (bounded secrets + redaction) | `IMPLEMENTED AND VERIFIED` | PEM, Bearer, WireGuard key scrubbing |
-| `core/connection` (bounded backoff + sleep pause) | `IMPLEMENTED AND VERIFIED` | Offline tests |
-| `platform/createSimulatedOfflineBackend()` | `SIMULATED` | Explicit opt-in test double ONLY |
-| `protocol/WireGuardProtocolAdapter` (config validation) | `IMPLEMENTED AND VERIFIED` | Offline validation only |
-| `protocol/WireGuardProtocolAdapter` (tunnel execution) | `NOT IMPLEMENTED` | Fails closed with `BACKEND_NOT_IMPLEMENTED` |
-| `android/*.kt` (`AaragVpnService`, `NetworkTransitionMonitor`, `KeystoreManager`) | `REQUIRES ANDROID DEVICE TESTING` | Hardened boundaries; NOT compiled by Gradle |
-| Native X25519 derivation & hardware Keystore backing | `NOT IMPLEMENTED` | Required before production |
-| Real OS packet capture (`tcpdump`/`Wireshark`) | `NOT IMPLEMENTED` | Deferred until Android/lab phase |
-| External security audit / pentest | `REQUIRES INDEPENDENT SECURITY REVIEW` | Not performed |
-| Push to `github.com/devemahmood1-debug/cipher-core` | `BLOCKED` | No `.git` / remote credentials in container |
+| `core/tunnel` public CONNECTED guard | `HARDENED; CI VERIFICATION PENDING` | Public transition cannot enter CONNECTED; ECMAScript-private path validates backend evidence. |
+| `core/security` policy updates | `HARDENED; CI VERIFICATION PENDING` | Public API rejects all downgrades, including split-app additions and weaker DNS failure mode. |
+| Control-plane packet exemption | `DISABLED BY DESIGN` | No public token minting or exception path. Native backend must later own and attest its bootstrap socket separately. |
+| `core/network` activation | `FAIL-CLOSED; NATIVE ATTESTATION NOT IMPLEMENTED` | No public Boolean API can promote network state to ACTIVE. Traffic remains blocked in this offline build. |
+| `core/resources` disposal | `HARDENED; CI VERIFICATION PENDING` | Disposal is terminal; resetCounters cannot reopen a disposed manager. |
+| `core/routing` | `OFFLINE VALIDATION ONLY` | CIDR parsing and route-plan checks do not install OS routes. |
+| `core/dns` | `OFFLINE VALIDATION ONLY` | Digest/config validation does not operate a real resolver. |
+| `core/server` | `OFFLINE CRYPTOGRAPHIC VERIFICATION` | Ed25519 verification against an explicitly supplied TrustRootStore; roots are not provisioned here. |
+| `core/keys` | `PRODUCTION KEY GENERATION NOT IMPLEMENTED` | JavaScript dev slots only; no native X25519 or hardware-backed WireGuard private key. |
+| `protocol/WireGuardProtocolAdapter` | `CONFIG VALIDATION ONLY` | Session preparation, tunnel transport, and handshake execution fail with BACKEND_NOT_IMPLEMENTED. |
+| `android/AaragVpnService.kt` | `NOT COMPILED / DEVICE UNVERIFIED` | TUN lifecycle boundary only; generation/install/teardown race hardened in source, not Android-tested. |
+| `android/NetworkTransitionMonitor.kt` | `NOT COMPILED / DEVICE UNVERIFIED` | Network changes remain fail-closed; no caller-supplied Boolean can mark network Active. |
+| Android Keystore / native X25519 | `NOT IMPLEMENTED` | AES master-key contract does not establish WireGuard key handling. |
+| OS packet capture / DNS / IPv4 / IPv6 leak validation | `NOT IMPLEMENTED` | Requires compiled Android integration and physical-device packet capture. |
+| Independent security audit / penetration test | `NOT PERFORMED` | No certification or production-security claim. |
+| Dependency lockfile | `MISSING IN REPOSITORY` | CI bootstraps an ephemeral lockfile and warns; commit bun.lock for reproducible installs. |
+| CI on remediation branch | `PENDING` | Must pass audit, strict typecheck, build, offline tests, mutation tests, benchmarks, and secret scan. |
