@@ -214,6 +214,27 @@ test('SecurityEngine: enabling DUAL_STACK from a single-stack policy is rejected
   assert.equal(sec.getPolicy().ipStackMode, 'IPV4_ONLY');
 });
 
+test('SecurityEngine: blocks packet flow while network is TRANSITIONING or REVALIDATING', () => {
+  const sec = new SecurityEngine(SECURE_DEFAULT_POLICY);
+  for (const networkLifecycle of ['TRANSITIONING', 'REVALIDATING'] as const) {
+    const decision = sec.evaluatePacket(
+      { destinationIp: '203.0.113.50', protocol: 'TCP' },
+      {
+        tunnelState: TunnelState.CONNECTED,
+        tunInterfaceUp: true,
+        dnsHealthy: true,
+        network: 'WIFI',
+        networkLifecycle,
+        configTampered: false,
+        ipv4RouteHealthy: true,
+        ipv6RouteHealthy: true,
+      }
+    );
+    assert.equal(decision.verdict, 'DROP');
+    assert.equal(decision.ruleId, 'SEC-007-NETWORK-TRANSITION');
+  }
+});
+
 test('SecurityEngine: no public API can mint a control-plane Kill Switch exemption', () => {
   const sec = new SecurityEngine(SECURE_DEFAULT_POLICY);
   assert.equal('issueControlEndpointToken' in sec, false);
