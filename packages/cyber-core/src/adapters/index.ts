@@ -237,3 +237,5 @@ export class AdapterRegistry {
     ]);
   }
 }
+
+export * from './contracts.js';
