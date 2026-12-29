@@ -79,6 +79,7 @@ assert.deepEqual(registry.resolveAdapter('WIREGUARD', 'UDP'), {
   reason: 'COMPATIBLE_BUT_NOT_ATTESTED',
 });
 assert.equal(parseIp('1.1.1.1').ok, true);
+await registry.dispose();
 `);
 
   copyFileSync(join(fixtureRoot, 'consumer.ts'), join(consumerRoot, 'consumer.ts'));
