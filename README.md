@@ -15,12 +15,8 @@ CIPHER-CORE is the offline-first TypeScript security core and engineering workbe
 
 ## Verification Commands
 
-First install (creates `bun.lock`):
-```bash
-bun install --ignore-scripts
-```
+Install the exact dependency graph recorded in the committed lockfile:
 
-Commit the generated `bun.lock` to make future installs reproducible. Once it is committed, use:
 ```bash
 bun install --frozen-lockfile --ignore-scripts
 bun audit
@@ -31,7 +27,7 @@ npm run build
 ./node_modules/.bin/tsx benchmarks/core.bench.ts
 ```
 
-**Lockfile status:** Until `bun.lock` is committed, CI bootstraps a temporary lockfile from the declared semver ranges and emits a warning. That allows audit/build/tests to run, but does NOT provide reproducible dependency resolution.
+**Lockfile status:** `bun.lock` is committed. CI uses `bun install --frozen-lockfile` and fails closed if the manifest and lockfile disagree. To intentionally update dependencies, run `bun install --ignore-scripts`, review the lockfile diff and vulnerability audit, then commit both manifest and lockfile together.
 
 ## Documentation
 See `docs/IMPLEMENTATION_STATUS.md`, `docs/THREAT_MODEL.md`, `docs/CRYPTOGRAPHY.md`, `docs/ANDROID_INTEGRATION.md`, `docs/WIREGUARD_INTEGRATION.md`, and `docs/LIMITATIONS.md`.
