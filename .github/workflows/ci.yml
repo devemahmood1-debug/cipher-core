@@ -19,8 +19,10 @@ jobs:
         with:
           node-version: 22
 
-      - name: Setup Bun (matches repository bun.lock)
+      - name: Setup Bun 1.5.0
         uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
 
       - name: Install dependencies and materialize an audit lockfile when needed
         run: |
