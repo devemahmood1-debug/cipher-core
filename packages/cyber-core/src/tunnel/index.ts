@@ -753,3 +753,5 @@ export class TunnelEngine {
     return this.activeBackend?.backendId ?? null;
   }
 }
+
+export * from './native-attestation.js';
