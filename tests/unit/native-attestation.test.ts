@@ -10,6 +10,10 @@ import {
   type NativeAttestationPayload,
 } from '../../core';
 
+function asArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
 function base64Url(bytes: Uint8Array): string {
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -46,7 +50,7 @@ async function fixture() {
   const signature = new Uint8Array(await globalThis.crypto.subtle.sign(
     { name: 'ECDSA', hash: 'SHA-256' },
     pair.privateKey,
-    serializeNativeAttestationPayload(payload)
+    asArrayBuffer(serializeNativeAttestationPayload(payload))
   ));
   const evidence: NativeAttestationEvidence = {
     keyId: verifier.keyId,
