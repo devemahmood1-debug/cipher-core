@@ -40,6 +40,37 @@ function realDriver(backendId: string, counters: { prepared: number; connected: 
   };
 }
 
+test('Protocol plugin: registered descriptor is snapshotted against later mutation', () => {
+  const core = new CyberCore();
+  const descriptor = {
+    id: 'stable-plugin-id',
+    version: '1.0.0',
+    kind: 'PROTOCOL' as const,
+    protocol: 'WIREGUARD' as const,
+    status: 'CONFIG_VALIDATION_ONLY' as const,
+    supportedTransports: ['UDP' as const],
+  };
+  const plugin: ProtocolAdapterPlugin<{ endpoint: string }> = {
+    descriptor,
+    validateConfig(input) {
+      return ok(input as { endpoint: string });
+    },
+    createBackendDriver() {
+      return err(new CoreError(CoreErrorCode.BACKEND_NOT_IMPLEMENTED, 'No driver.'));
+    },
+  };
+
+  core.registerProtocolAdapter(plugin);
+  (descriptor as unknown as { id: string }).id = 'mutated-plugin-id';
+  (descriptor.supportedTransports as unknown as string[]).push('TCP');
+
+  const registered = core.listAdapters().find((item) => item.kind === 'PROTOCOL');
+  assert.equal(registered?.id, 'stable-plugin-id');
+  if (registered?.kind === 'PROTOCOL') {
+    assert.deepEqual(registered.supportedTransports, ['UDP']);
+  }
+});
+
 test('Protocol plugin: configuration validation is available without claiming live support', async () => {
   const core = new CyberCore();
   let driverFactoryCalls = 0;
