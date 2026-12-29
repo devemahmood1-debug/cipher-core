@@ -48,8 +48,7 @@ No live WireGuard, OpenVPN, or IKEv2/IPsec engine is bundled. UDP/TCP sockets, T
 
 ```bash
 pnpm install
-pnpm build
-pnpm test:smoke
+node ./scripts/build.mjs
 ```
 
 Runtime dependencies: none. Build-time dependency: TypeScript.
