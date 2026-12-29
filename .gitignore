@@ -6,7 +6,3 @@ coverage/
 *.log
 .env*
 !.env.example
-
-# CYBER Core ships verified build output for one-command Git subdirectory installs.
-!packages/cyber-core/dist/
-!packages/cyber-core/dist/**
