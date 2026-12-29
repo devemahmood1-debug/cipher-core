@@ -52,7 +52,7 @@ export type CompatibilityResult =
   | { readonly compatible: false; readonly executable: false; readonly reason: 'UNKNOWN_PROTOCOL' | 'UNKNOWN_TRANSPORT' | 'PROTOCOL_TRANSPORT_MISMATCH' | 'UNKNOWN_ENCAPSULATION' | 'ENCAPSULATION_MISMATCH' };
 
 const ID_PATTERN = /^[a-z][a-z0-9-]{1,63}$/;
-const SEMVER_PATTERN = /^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$/;
+const SEMVER_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 function validateDescriptor(descriptor: AdapterDescriptor): void {
   if (!descriptor || typeof descriptor !== 'object') {
