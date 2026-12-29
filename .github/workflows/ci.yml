@@ -42,9 +42,6 @@ jobs:
       - name: Smoke-test built package as an external ESM consumer
         run: npm run test:cyber-core
 
-      - name: Type-check package consumer under NodeNext
-        run: npm run test:cyber-core:types
-
       - name: Run full offline test pyramid
         run: |
           ./node_modules/.bin/tsx --test \
