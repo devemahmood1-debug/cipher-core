@@ -34,7 +34,7 @@ try {
   assert.equal(pack.name, 'cyber-core');
   assert.equal(pack.version, '0.1.0');
   const packedFiles = new Set(pack.files.map((file) => file.path));
-  for (const required of ['package.json', 'dist/index.js', 'dist/types/index.d.ts', 'README.md', 'LICENSE']) {
+  for (const required of ['package.json', 'dist/index.js', 'dist/index.d.ts', 'README.md', 'LICENSE']) {
     assert.equal(packedFiles.has(required), true, `Package is missing required file: ${required}`);
   }
   for (const forbidden of ['src/', 'scripts/', 'consumer-fixture/', 'android/', 'platform/', 'protocol/']) {
