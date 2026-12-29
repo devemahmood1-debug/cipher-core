@@ -16,4 +16,7 @@
 ## Future Integration Requirements
 1. Embed an audited native WireGuard implementation (e.g., `wireguard-android` / Go `wireguard-go` or Rust `boringtun`) behind `TunnelBackendContract`.
 2. Derive X25519 public keys natively and keep private keys inside hardware Keystore / native memory.
-3. Produce verifiable cryptographic `HandshakeEvidence` (`evidenceType: 'CRYPTOGRAPHIC_NOISE_IK'`) before allowing `TunnelState.CONNECTED`.
+3. Produce verifiable cryptographic handshake attestation from the native backend. A JavaScript object containing `authenticated: true` is NOT sufficient proof by itself.
+4. Bind the attestation to the exact backend session, peer public-key fingerprint, and current underlying network identity.
+5. Keep the control-plane socket exception private to the native backend. Do not restore a public JavaScript token-minting API or caller-supplied authorization Boolean.
+6. Provide a trusted network-revalidation contract; do not expose any public method that promotes a network to `ACTIVE` from a Boolean supplied by UI/application code.
