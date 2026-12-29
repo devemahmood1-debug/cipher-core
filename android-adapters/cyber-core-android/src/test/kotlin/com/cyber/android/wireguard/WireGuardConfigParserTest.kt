@@ -2,6 +2,7 @@ package com.cyber.android.wireguard
 
 import com.wireguard.config.BadConfigException
 import com.wireguard.config.Config
+import com.wireguard.crypto.Key
 import com.wireguard.crypto.KeyFormatException
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
