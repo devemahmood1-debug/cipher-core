@@ -4,7 +4,13 @@ CIPHER-CORE is the offline-first TypeScript security core and engineering workbe
 
 > **Important Status Notice**: This repository is an **offline-first core and architectural workbench**, NOT a production VPN app. No external VPN servers, real WireGuard backend, authenticated live handshake, compiled Android APK, OS packet interception, or verified leak protection exists here. Public control-plane exemptions and network activation are intentionally unavailable until a trusted native backend attestation boundary exists.
 
-## Architecture
+## Product Architecture
+
+The target distribution is a public, reusable CYBER Core library plus a separate private Android application. See [the public library architecture](docs/OPEN_SOURCE_LIBRARY_ARCHITECTURE.md), [the protocol/transport support matrix](docs/PROTOCOL_TRANSPORT_SUPPORT_MATRIX.md), and [the private Android app boundary](docs/PRIVATE_ANDROID_APP_BOUNDARY.md).
+
+**Packaging status:** this repository is not yet a distributable npm package. The root manifest is private and the current repository still combines core source with the React/Vite engineering workbench. Do not treat a GitHub install command as a supported consumer API until the standalone package extraction and clean-consumer installation tests are complete.
+
+## Existing Repository Layout
 - `core/` — Hardened offline core engines: 9-state `TunnelEngine`, `SecurityEngine`, `NetworkStateEngine`, `RoutingEngine`, `DnsEngine`, `KeyManagementEngine`, `ServerConfigEngine` + `TrustRootStore`, `ConnectionManager`, `ResourceManager`, `DiagnosticsEngine`, and WebCrypto helpers (`core/crypto`).
 - `platform/` — Platform abstraction interfaces plus explicitly labeled `createSimulatedOfflineBackend()` test double (`kind: 'SIMULATED_OFFLINE'`).
 - `protocol/` — `WireGuardProtocolAdapter` offline schema/MTU validator returning `BACKEND_NOT_IMPLEMENTED` on all tunnel/session execution calls.
