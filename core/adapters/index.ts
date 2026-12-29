@@ -1,8 +1,9 @@
 /**
  * CYBER adapter catalog.
  *
- * This registry describes declared compatibility only. It does not load,
- * execute, authenticate, or attest third-party adapter code.
+ * This registry is metadata-only. It never loads, executes, authenticates,
+ * or attests adapter code. Runtime trust is owned by the native backend
+ * attestation boundary, not by third-party metadata.
  */
 export type AdapterImplementationStatus =
   | 'IMPLEMENTED_AND_TESTED'
@@ -18,13 +19,13 @@ export type EncapsulationId = 'WSTUNNEL' | 'WEBSOCKET_TLS' | 'HTTP2_TUNNEL';
 export interface AdapterDescriptorBase {
   readonly id: string;
   readonly version: string;
+  /** Informational declaration only; never proof of implementation or trust. */
   readonly status: AdapterImplementationStatus;
 }
 
 export interface ProtocolAdapterDescriptor extends AdapterDescriptorBase {
   readonly kind: 'PROTOCOL';
   readonly protocol: ProtocolId;
-  /** Transports explicitly supported by this protocol implementation. */
   readonly supportedTransports: readonly TransportId[];
 }
 
@@ -53,51 +54,85 @@ export type CompatibilityResult =
 
 const ID_PATTERN = /^[a-z][a-z0-9-]{1,63}$/;
 const SEMVER_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const PROTOCOLS: readonly string[] = ['WIREGUARD', 'OPENVPN', 'IKEV2_IPSEC'];
+const TRANSPORTS: readonly string[] = ['UDP', 'TCP', 'WEBSOCKET', 'TLS', 'HTTP2'];
+const ENCAPSULATIONS: readonly string[] = ['WSTUNNEL', 'WEBSOCKET_TLS', 'HTTP2_TUNNEL'];
+const STATUSES: readonly string[] = [
+  'IMPLEMENTED_AND_TESTED',
+  'IMPLEMENTED_UNVERIFIED',
+  'CONFIG_VALIDATION_ONLY',
+  'ARCHITECTURE_ONLY',
+  'UNAVAILABLE',
+];
+
+function assertUnique(values: readonly string[], label: string): void {
+  if (new Set(values).size !== values.length) {
+    throw new TypeError(`Duplicate entries in ${label}.`);
+  }
+}
 
 function validateDescriptor(descriptor: AdapterDescriptor): void {
   if (!descriptor || typeof descriptor !== 'object') {
     throw new TypeError('Adapter descriptor must be an object.');
   }
-  if (!ID_PATTERN.test(descriptor.id)) {
+  if (typeof descriptor.id !== 'string' || !ID_PATTERN.test(descriptor.id)) {
     throw new TypeError('Adapter id must be a lowercase stable identifier.');
   }
-  if (!SEMVER_PATTERN.test(descriptor.version)) {
+  if (typeof descriptor.version !== 'string' || !SEMVER_PATTERN.test(descriptor.version)) {
     throw new TypeError(`Adapter ${descriptor.id} must declare a semantic version.`);
   }
-  if (![
-    'IMPLEMENTED_AND_TESTED',
-    'IMPLEMENTED_UNVERIFIED',
-    'CONFIG_VALIDATION_ONLY',
-    'ARCHITECTURE_ONLY',
-    'UNAVAILABLE',
-  ].includes(descriptor.status)) {
+  if (!STATUSES.includes(descriptor.status)) {
     throw new TypeError(`Adapter ${descriptor.id} has an invalid implementation status.`);
   }
+
   if (descriptor.kind === 'PROTOCOL') {
-    if (!Array.isArray(descriptor.supportedTransports) || descriptor.supportedTransports.length === 0) {
-      throw new TypeError('Protocol adapters must declare at least one compatible transport.');
+    if (!PROTOCOLS.includes(descriptor.protocol)) {
+      throw new TypeError('Unknown protocol identifier.');
     }
+    if (!Array.isArray(descriptor.supportedTransports) ||
+        descriptor.supportedTransports.length === 0 ||
+        descriptor.supportedTransports.some((value) => !TRANSPORTS.includes(value))) {
+      throw new TypeError('Protocol adapters must declare known compatible transports.');
+    }
+    assertUnique(descriptor.supportedTransports, 'supportedTransports');
   } else if (descriptor.kind === 'TRANSPORT') {
-    if (!Array.isArray(descriptor.compatibleProtocols) || descriptor.compatibleProtocols.length === 0) {
-      throw new TypeError('Transport adapters must declare compatible protocols.');
+    if (!TRANSPORTS.includes(descriptor.transport)) {
+      throw new TypeError('Unknown transport identifier.');
     }
+    if (!Array.isArray(descriptor.compatibleProtocols) ||
+        descriptor.compatibleProtocols.length === 0 ||
+        descriptor.compatibleProtocols.some((value) => !PROTOCOLS.includes(value))) {
+      throw new TypeError('Transport adapters must declare known compatible protocols.');
+    }
+    assertUnique(descriptor.compatibleProtocols, 'compatibleProtocols');
     if (descriptor.mode !== 'DATAGRAM' && descriptor.mode !== 'STREAM') {
       throw new TypeError('Transport mode must be DATAGRAM or STREAM.');
     }
   } else if (descriptor.kind === 'ENCAPSULATION') {
-    if (!Array.isArray(descriptor.compatibleProtocols) || descriptor.compatibleProtocols.length === 0 ||
-        !Array.isArray(descriptor.underlyingTransports) || descriptor.underlyingTransports.length === 0) {
-      throw new TypeError('Encapsulation adapters must declare protocol and transport compatibility.');
+    if (!ENCAPSULATIONS.includes(descriptor.encapsulation)) {
+      throw new TypeError('Unknown encapsulation identifier.');
     }
+    if (!Array.isArray(descriptor.compatibleProtocols) ||
+        descriptor.compatibleProtocols.length === 0 ||
+        descriptor.compatibleProtocols.some((value) => !PROTOCOLS.includes(value)) ||
+        !Array.isArray(descriptor.underlyingTransports) ||
+        descriptor.underlyingTransports.length === 0 ||
+        descriptor.underlyingTransports.some((value) => !TRANSPORTS.includes(value))) {
+      throw new TypeError('Encapsulation adapters must declare known protocol and transport compatibility.');
+    }
+    assertUnique(descriptor.compatibleProtocols, 'compatibleProtocols');
+    assertUnique(descriptor.underlyingTransports, 'underlyingTransports');
   } else {
     throw new TypeError('Unknown adapter kind.');
   }
 }
 
 /**
- * Metadata-only compatibility registry. Registration never means the adapter
- * is trusted or executable; production execution requires a separately
- * verified native integration and the core's backend attestation boundary.
+ * Metadata-only compatibility registry.
+ *
+ * Even a descriptor claiming IMPLEMENTED_AND_TESTED cannot make a component
+ * executable. A separately verified native backend attestation mechanism
+ * must establish the actual data-plane session before CONNECTED is possible.
  */
 export class AdapterRegistry {
   private readonly protocols = new Map<ProtocolId, ProtocolAdapterDescriptor>();
@@ -106,19 +141,31 @@ export class AdapterRegistry {
 
   public registerProtocol(descriptor: ProtocolAdapterDescriptor): void {
     validateDescriptor(descriptor);
-    if (this.protocols.has(descriptor.protocol)) throw new TypeError(`Protocol already registered: ${descriptor.protocol}`);
-    this.protocols.set(descriptor.protocol, Object.freeze({ ...descriptor, supportedTransports: Object.freeze([...descriptor.supportedTransports]) }));
+    if (this.protocols.has(descriptor.protocol)) {
+      throw new TypeError(`Protocol already registered: ${descriptor.protocol}`);
+    }
+    this.protocols.set(descriptor.protocol, Object.freeze({
+      ...descriptor,
+      supportedTransports: Object.freeze([...descriptor.supportedTransports]),
+    }));
   }
 
   public registerTransport(descriptor: TransportAdapterDescriptor): void {
     validateDescriptor(descriptor);
-    if (this.transports.has(descriptor.transport)) throw new TypeError(`Transport already registered: ${descriptor.transport}`);
-    this.transports.set(descriptor.transport, Object.freeze({ ...descriptor, compatibleProtocols: Object.freeze([...descriptor.compatibleProtocols]) }));
+    if (this.transports.has(descriptor.transport)) {
+      throw new TypeError(`Transport already registered: ${descriptor.transport}`);
+    }
+    this.transports.set(descriptor.transport, Object.freeze({
+      ...descriptor,
+      compatibleProtocols: Object.freeze([...descriptor.compatibleProtocols]),
+    }));
   }
 
   public registerEncapsulation(descriptor: EncapsulationAdapterDescriptor): void {
     validateDescriptor(descriptor);
-    if (this.encapsulations.has(descriptor.encapsulation)) throw new TypeError(`Encapsulation already registered: ${descriptor.encapsulation}`);
+    if (this.encapsulations.has(descriptor.encapsulation)) {
+      throw new TypeError(`Encapsulation already registered: ${descriptor.encapsulation}`);
+    }
     this.encapsulations.set(descriptor.encapsulation, Object.freeze({
       ...descriptor,
       compatibleProtocols: Object.freeze([...descriptor.compatibleProtocols]),
@@ -128,29 +175,30 @@ export class AdapterRegistry {
 
   public resolve(protocol: ProtocolId, transport: TransportId, encapsulation?: EncapsulationId): CompatibilityResult {
     const protocolAdapter = this.protocols.get(protocol);
-    if (!protocolAdapter) return { compatible: false, executable: false, reason: 'UNKNOWN_PROTOCOL' };
+    if (!protocolAdapter) {
+      return { compatible: false, executable: false, reason: 'UNKNOWN_PROTOCOL' };
+    }
     const transportAdapter = this.transports.get(transport);
-    if (!transportAdapter) return { compatible: false, executable: false, reason: 'UNKNOWN_TRANSPORT' };
+    if (!transportAdapter) {
+      return { compatible: false, executable: false, reason: 'UNKNOWN_TRANSPORT' };
+    }
     if (!protocolAdapter.supportedTransports.includes(transport) ||
         !transportAdapter.compatibleProtocols.includes(protocol)) {
       return { compatible: false, executable: false, reason: 'PROTOCOL_TRANSPORT_MISMATCH' };
     }
 
-    let statuses: AdapterImplementationStatus[] = [protocolAdapter.status, transportAdapter.status];
     if (encapsulation) {
       const encapsulationAdapter = this.encapsulations.get(encapsulation);
-      if (!encapsulationAdapter) return { compatible: false, executable: false, reason: 'UNKNOWN_ENCAPSULATION' };
+      if (!encapsulationAdapter) {
+        return { compatible: false, executable: false, reason: 'UNKNOWN_ENCAPSULATION' };
+      }
       if (!encapsulationAdapter.compatibleProtocols.includes(protocol) ||
           !encapsulationAdapter.underlyingTransports.includes(transport)) {
         return { compatible: false, executable: false, reason: 'ENCAPSULATION_MISMATCH' };
       }
-      statuses = [...statuses, encapsulationAdapter.status];
     }
 
-    const executable = statuses.every((status) => status === 'IMPLEMENTED_AND_TESTED');
-    return executable
-      ? { compatible: true, executable: true, reason: 'COMPATIBLE' }
-      : { compatible: true, executable: false, reason: 'IMPLEMENTATION_NOT_VERIFIED' };
+    return { compatible: true, executable: false, reason: 'COMPATIBLE_BUT_NOT_ATTESTED' };
   }
 
   public list(): readonly AdapterDescriptor[] {
