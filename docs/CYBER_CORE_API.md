@@ -29,7 +29,13 @@ The default simulated backend option remains disabled.
 |---|---|
 | `getState()` | Read current tunnel lifecycle state. |
 | `getPolicy()` / `updatePolicy(candidate)` | Read or monotonically strengthen policy; downgrades are rejected. |
-| `getNetworkSnapshot()` / `isTrafficBlocked()` | Read fail-closed network validation state. |\n| `getConnectionMode()` / `getLastError()` | Read tunnel mode and last typed error. |\n| `getTunnelHistory()` / `subscribe()` | Read transitions or subscribe to state changes. |\n| `getResourceSnapshot()` | Inspect resource ownership and cleanup state. |\n| `getDiagnosticsEntries()` / `getRedactedDiagnosticsExport()` | Read bounded, redacted diagnostics. |\n| `getReconnectAttemptCount()` / `onDeviceSleep()` / `onDeviceResume()` | Coordinate bounded reconnect lifecycle. |\n| `onNetworkLoss()` / `reconnectWithBackoff()` | Coordinate network loss and bounded retry behavior. |
+| `getNetworkSnapshot()` / `isTrafficBlocked()` | Read fail-closed network validation state. |
+| `getConnectionMode()` / `getLastError()` | Read tunnel mode and last typed error. |
+| `getTunnelHistory()` / `subscribe()` | Read transitions or subscribe to state changes. |
+| `getResourceSnapshot()` | Inspect resource ownership and cleanup state. |
+| `getDiagnosticsEntries()` / `getRedactedDiagnosticsExport()` | Read bounded, redacted diagnostics. |
+| `getReconnectAttemptCount()` / `onDeviceSleep()` / `onDeviceResume()` | Coordinate bounded reconnect lifecycle. |
+| `onNetworkLoss()` / `reconnectWithBackoff()` | Coordinate network loss and bounded retry behavior. |
 | `registerProtocol()` | Register protocol compatibility metadata. |
 | `registerTransport()` | Register transport compatibility metadata. |
 | `registerEncapsulation()` | Register encapsulation compatibility metadata. |
