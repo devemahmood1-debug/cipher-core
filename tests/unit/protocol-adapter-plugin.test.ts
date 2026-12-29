@@ -8,6 +8,7 @@ import {
   ok,
   type ProtocolAdapterPlugin,
   type TunnelBackendDriver,
+  TunnelState,
 } from '../../core';
 
 const udp = {
@@ -39,7 +40,7 @@ function realDriver(backendId: string, counters: { prepared: number; connected: 
   };
 }
 
-test('Protocol plugin: configuration validation is available without claiming live support', () => {
+test('Protocol plugin: configuration validation is available without claiming live support', async () => {
   const core = new CyberCore();
   let driverFactoryCalls = 0;
   const plugin: ProtocolAdapterPlugin<{ endpoint: string }> = {
@@ -112,7 +113,7 @@ test('Protocol plugin: caller-supplied REAL driver cannot bypass native attestat
   assert.equal(result.ok, false);
   if (!result.ok) assert.equal(result.error.code, CoreErrorCode.BACKEND_NOT_IMPLEMENTED);
   assert.deepEqual(counters, { prepared: 0, connected: 0 });
-  assert.notEqual(core.getState(), 'CONNECTED');
+  assert.notEqual(core.getState(), TunnelState.CONNECTED);
   await core.dispose();
 });
 
