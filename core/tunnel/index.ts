@@ -220,27 +220,47 @@ export class TunnelEngine {
   }
 
   /**
-   * Direct FSM transition. Note: transitioning directly into CONNECTED via
-   * this low-level method is REJECTED unless handshake evidence is present;
-   * callers must use connect(backend) to establish a tunnel.
+   * Public state transitions can never enter CONNECTED. Runtime-supplied extra
+   * arguments are ignored; there is no public authorization flag.
    */
-  public transition(
-    to: TunnelState,
-    reason: string,
-    options?: { evidence?: HandshakeEvidence; internalAuthGate?: boolean }
-  ): Result<TunnelState> {
-    const from = this.currentState;
-
-    if (to === TunnelState.CONNECTED && !options?.internalAuthGate) {
-      this.recordTransition(from, to, `${reason} (blocked: missing verified handshake)`, 'REJECTED');
+  public transition(to: TunnelState, reason: string): Result<TunnelState> {
+    if (to === TunnelState.CONNECTED) {
+      this.recordTransition(
+        this.currentState,
+        to,
+        `${reason} (blocked: verified backend handshake required)`,
+        'REJECTED'
+      );
       return err(
         new CoreError(
           CoreErrorCode.HANDSHAKE_UNVERIFIED,
-          'Direct transition to CONNECTED is forbidden without verified backend handshake evidence.'
+          'Public transition to CONNECTED is forbidden; use the verified backend connection path.'
         )
       );
     }
+    return this.#applyTransition(to, reason);
+  }
 
+  #transitionAuthenticatedConnected(
+    evidence: HandshakeEvidence,
+    expectedKind: BackendKind
+  ): Result<TunnelState> {
+    this.validateHandshakeEvidence(evidence, expectedKind);
+    return this.#applyTransition(
+      TunnelState.CONNECTED,
+      expectedKind === 'SIMULATED_OFFLINE'
+        ? 'Connected (SIMULATED_OFFLINE — NOT a real VPN tunnel)'
+        : 'Connected with backend-supplied handshake evidence',
+      evidence
+    );
+  }
+
+  #applyTransition(
+    to: TunnelState,
+    reason: string,
+    evidence?: HandshakeEvidence
+  ): Result<TunnelState> {
+    const from = this.currentState;
     if (!this.canTransition(from, to)) {
       const record = this.recordTransition(from, to, reason, 'REJECTED');
       this.diagnostics.log(
@@ -262,9 +282,9 @@ export class TunnelEngine {
     if (to === TunnelState.CONNECTED) {
       this.lastErrorCode = null;
       this.lastErrorMessage = null;
-      if (options?.evidence) {
-        this.activeEvidence = Object.freeze({ ...options.evidence });
-        this.activeConnectionMode = options.evidence.backendKind;
+      if (evidence) {
+        this.activeEvidence = Object.freeze({ ...evidence });
+        this.activeConnectionMode = evidence.backendKind;
       }
     } else if (to === TunnelState.DISCONNECTED || to === TunnelState.IDLE || to === TunnelState.FAILED) {
       this.activeEvidence = null;
@@ -308,6 +328,32 @@ export class TunnelEngine {
             'No VPN backend driver provided; cannot establish a tunnel connection.'
           )
         )
+      );
+    }
+
+    // There is no trusted native WireGuard backend in this repository yet.
+    // A caller-supplied JavaScript object claiming kind='REAL' cannot establish
+    // authenticity, even if it returns plausible HandshakeEvidence.
+    if (backend.kind === 'REAL') {
+      this.recordTransition(
+        this.currentState,
+        TunnelState.CONNECTED,
+        'Rejected REAL backend: trusted native attestation is not implemented',
+        'REJECTED'
+      );
+      return Promise.resolve(
+        err(
+          new CoreError(
+            CoreErrorCode.BACKEND_NOT_IMPLEMENTED,
+            'REAL backends are disabled until a maintained native WireGuard backend and verifiable attestation bridge are integrated.'
+          )
+        )
+      );
+    }
+
+    if (backend.kind !== 'SIMULATED_OFFLINE') {
+      return Promise.resolve(
+        err(new CoreError(CoreErrorCode.INVALID_CONFIG, 'Unknown or unsupported backend kind.'))
       );
     }
 
@@ -441,15 +487,7 @@ export class TunnelEngine {
         }
 
         const evidence = evidenceResult.value;
-        this.validateHandshakeEvidence(evidence, backend.kind);
-
-        const connectedRes = this.transition(
-          TunnelState.CONNECTED,
-          backend.kind === 'SIMULATED_OFFLINE'
-            ? 'Connected (SIMULATED_OFFLINE — NOT a real VPN tunnel)'
-            : 'Connected with verified cryptographic handshake',
-          { evidence, internalAuthGate: true }
-        );
+        const connectedRes = this.#transitionAuthenticatedConnected(evidence, backend.kind);
         return connectedRes;
       } catch (rawError) {
         const coreErr = this.normalizeError(rawError);
@@ -586,7 +624,7 @@ export class TunnelEngine {
           'REAL backend must provide authenticated CRYPTOGRAPHIC_NOISE_IK handshake evidence.'
         );
       }
-    } else if (evidence.evidenceType !== 'OFFLINE_SIMULATION_ONLY') {
+    } else if (evidence.authenticated || evidence.evidenceType !== 'OFFLINE_SIMULATION_ONLY') {
       throw new CoreError(
         CoreErrorCode.HANDSHAKE_UNVERIFIED,
         'Simulated backend cannot claim CRYPTOGRAPHIC_NOISE_IK evidence.'

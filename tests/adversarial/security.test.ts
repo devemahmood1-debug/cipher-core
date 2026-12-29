@@ -18,28 +18,24 @@ import {
 import { createSimulatedOfflineBackend } from '../../platform';
 import { WireGuardProtocolAdapter } from '../../protocol';
 
-test('Adversarial: forged controlToken object cannot bypass Kill Switch', () => {
+test('Adversarial: no caller-controlled control-plane exemption can bypass Kill Switch', () => {
   const sec = new SecurityEngine(SECURE_DEFAULT_POLICY);
-  const forged = {
-    endpointIp: '198.51.100.77',
-    port: 443,
-    expiresAtMs: Date.now() + 60_000,
-    __cipherControlTokenId: 'forged-deadbeef',
-  };
-  const d = sec.evaluatePacket(
-    { destinationIp: '198.51.100.77', destinationPort: 443, protocol: 'TCP', controlToken: forged },
+  assert.equal('issueControlEndpointToken' in sec, false);
+
+  const decision = sec.evaluatePacket(
+    { destinationIp: '198.51.100.77', protocol: 'TCP' },
     {
       tunnelState: TunnelState.DISCONNECTED,
-      tunInterfaceUp: false,
-      dnsHealthy: false,
+      tunInterfaceUp: true,
+      dnsHealthy: true,
       network: 'WIFI',
       configTampered: false,
-      ipv4RouteHealthy: false,
-      ipv6RouteHealthy: false,
+      ipv4RouteHealthy: true,
+      ipv6RouteHealthy: true,
     }
   );
-  assert.equal(d.verdict, 'DROP');
-  assert.equal(d.ruleId, 'SEC-005-CONTROL-DENIED');
+  assert.equal(decision.verdict, 'DROP');
+  assert.equal(decision.ruleId, 'SEC-010-KILL-SWITCH');
 });
 
 test('Adversarial: simulated backend lying with CRYPTOGRAPHIC_NOISE_IK evidence is rejected', async () => {
@@ -78,7 +74,7 @@ test('Adversarial: silent policy downgrade attempting to enable LAN bypass + dis
   assert.equal(sec.getPolicy().ipv6ProtectionEnabled, true);
 });
 
-test('Adversarial: stale out-of-order network lost/available replay cannot override newer network', () => {
+test('Adversarial: stale network callbacks cannot restore ACTIVE or clear fail-closed state', () => {
   const net = new NetworkStateEngine();
   net.onNetworkAvailable({
     networkId: 'net-a',
@@ -87,13 +83,14 @@ test('Adversarial: stale out-of-order network lost/available replay cannot overr
     osValidated: true,
     callbackSeq: 10,
   });
-  net.confirmBackendRevalidation('net-a', true);
-  assert.equal(net.getSnapshot().state, 'ACTIVE');
+  assert.equal(net.getSnapshot().state, 'TRANSITIONING');
+  assert.equal(net.isTrafficBlocked(), true);
 
-  // Delayed old onNetworkLost arrives with lower seq
   const staleLost = net.onNetworkLost('net-a', 5);
   assert.equal(staleLost.ok, false);
-  assert.equal(net.getSnapshot().state, 'ACTIVE');
+  assert.equal(net.getSnapshot().state, 'TRANSITIONING');
+  assert.equal(net.isTrafficBlocked(), true);
+  assert.equal('confirmBackendRevalidation' in net, false);
 });
 
 test('Adversarial: tampered signed server config fails Ed25519 verification', async () => {

@@ -210,6 +210,12 @@ export class ResourceManager {
   }
 
   public resetCounters(): void {
+    if (this.disposed) {
+      throw new CoreError(
+        CoreErrorCode.RESOURCE_DISPOSED,
+        'Cannot reset counters after ResourceManager disposal; disposal is terminal.'
+      );
+    }
     if (this.active.size > 0) {
       throw new CoreError(
         CoreErrorCode.RESOURCE_LEAK,
@@ -222,7 +228,6 @@ export class ResourceManager {
     this.totalAcquired = 0;
     this.totalReleased = 0;
     this.cleanupFailures = 0;
-    this.disposed = false;
   }
 
   private recordReleasedId(id: string): void {

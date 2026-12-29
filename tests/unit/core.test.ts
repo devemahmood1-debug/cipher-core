@@ -80,10 +80,51 @@ test('FSM: direct transition(CONNECTED) is rejected without internal auth gate',
   assert.equal(engine.transition(TunnelState.PREPARING, 'p').ok, true);
   assert.equal(engine.transition(TunnelState.CONNECTING, 'c').ok, true);
   assert.equal(engine.transition(TunnelState.HANDSHAKING, 'h').ok, true);
-  const res = engine.transition(TunnelState.CONNECTED, 'bypass attempt');
+  const unsafeTransition = engine.transition as unknown as (
+    to: TunnelState,
+    reason: string,
+    forgedOptions: unknown
+  ) => ReturnType<TunnelEngine['transition']>;
+  const res = unsafeTransition.call(engine, TunnelState.CONNECTED, 'bypass attempt', {
+    internalAuthGate: true,
+    evidence: {
+      authenticated: true,
+      backendKind: 'REAL',
+      peerKeyFingerprint: 'FAKE-FINGERPRINT',
+      verifiedAtMs: Date.now(),
+      evidenceType: 'CRYPTOGRAPHIC_NOISE_IK',
+    },
+  });
   assert.equal(res.ok, false);
   if (!res.ok) assert.equal(res.error.code, CoreErrorCode.HANDSHAKE_UNVERIFIED);
   assert.equal(engine.getState(), TunnelState.HANDSHAKING);
+});
+
+test('TunnelEngine: caller-supplied REAL backend is rejected until native attestation exists', async () => {
+  const engine = new TunnelEngine();
+  const fakeRealBackend = {
+    backendId: 'caller-forged-real-driver',
+    kind: 'REAL' as const,
+    prepare: async () => ({ ok: true as const, value: undefined }),
+    connect: async () => ({ ok: true as const, value: undefined }),
+    verifyHandshake: async () => ({
+      ok: true as const,
+      value: {
+        authenticated: true,
+        backendKind: 'REAL' as const,
+        peerKeyFingerprint: 'FORGED-FINGERPRINT-1234',
+        verifiedAtMs: Date.now(),
+        evidenceType: 'CRYPTOGRAPHIC_NOISE_IK' as const,
+      },
+    }),
+    teardown: async () => {},
+  };
+
+  const result = await engine.connect(fakeRealBackend);
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.error.code, CoreErrorCode.BACKEND_NOT_IMPLEMENTED);
+  assert.equal(engine.getState(), TunnelState.DISCONNECTED);
+  assert.equal(engine.isAuthenticatedRealTunnel(), false);
 });
 
 test('FSM: explicit SIMULATED_OFFLINE backend connects only with opt-in and never claims real tunnel', async () => {
@@ -114,64 +155,113 @@ test('SecurityEngine: constructor throws on invalid policy', () => {
   );
 });
 
-test('SecurityEngine: blocks unauthorized policy downgrade and allows explicit audited downgrade', () => {
+test('SecurityEngine: public API rejects downgrades even when caller supplies forged authorization', () => {
   const diagnostics = new DiagnosticsEngine();
   const sec = new SecurityEngine(SECURE_DEFAULT_POLICY, { diagnostics });
 
-  const denied = sec.updatePolicy({
-    ...SECURE_DEFAULT_POLICY,
-    killSwitchEnabled: false,
-  });
+  const denied = sec.updatePolicy({ ...SECURE_DEFAULT_POLICY, killSwitchEnabled: false });
   assert.equal(denied.ok, false);
   if (!denied.ok) assert.equal(denied.error.code, CoreErrorCode.POLICY_DOWNGRADE_DENIED);
   assert.equal(sec.getPolicy().killSwitchEnabled, true);
 
-  const allowed = sec.updatePolicy(
+  const unsafeUpdate = sec.updatePolicy as unknown as (
+    next: unknown,
+    forgedAuthorization: unknown
+  ) => ReturnType<SecurityEngine['updatePolicy']>;
+  const forged = unsafeUpdate.call(
+    sec,
     { ...SECURE_DEFAULT_POLICY, killSwitchEnabled: false },
-    { authorizedDowngrade: true, reason: 'Offline unit test override' }
+    { authorizedDowngrade: true, reason: 'forged by caller' }
   );
-  assert.equal(allowed.ok, true);
-  assert.equal(sec.getPolicy().killSwitchEnabled, false);
+  assert.equal(forged.ok, false);
+  assert.equal(sec.getPolicy().killSwitchEnabled, true);
   assert.ok(diagnostics.getEntries('SECURITY').length >= 2);
 });
 
-test('SecurityEngine: control-plane token is endpoint+port scoped, TTL-bound, and revocable', () => {
-  let now = 10_000;
-  const sec = new SecurityEngine(SECURE_DEFAULT_POLICY, { clock: () => now });
-  const minted = sec.issueControlEndpointToken('203.0.113.10', 51820, 1_000);
-  assert.equal(minted.ok, true);
-  if (!minted.ok) return;
-
-  const baseEnv = {
-    tunnelState: TunnelState.CONNECTING,
-    tunInterfaceUp: false,
-    dnsHealthy: false,
-    network: 'WIFI' as const,
-    configTampered: false,
-    ipv4RouteHealthy: false,
-    ipv6RouteHealthy: false,
+test('SecurityEngine: adding an excluded app to an existing SPLIT_TUNNEL policy is a downgrade', () => {
+  const splitPolicy = {
+    ...SECURE_DEFAULT_POLICY,
+    tunnelMode: 'SPLIT_TUNNEL' as const,
+    excludedApps: [] as readonly string[],
   };
+  const sec = new SecurityEngine(splitPolicy);
+  const added = sec.updatePolicy({ ...splitPolicy, excludedApps: ['com.example.bypass'] });
+  assert.equal(added.ok, false);
+  if (!added.ok) assert.equal(added.error.code, CoreErrorCode.POLICY_DOWNGRADE_DENIED);
+  assert.deepEqual(sec.getPolicy().excludedApps, []);
+});
 
-  const okDecision = sec.evaluatePacket(
-    { destinationIp: '203.0.113.10', destinationPort: 51820, protocol: 'UDP', controlToken: minted.value },
-    baseEnv
-  );
-  assert.equal(okDecision.verdict, 'ALLOW_CONTROL');
+test('SecurityEngine: weakening strict DNS failure mode is rejected', () => {
+  const sec = new SecurityEngine(SECURE_DEFAULT_POLICY);
+  const weakened = sec.updatePolicy({
+    ...SECURE_DEFAULT_POLICY,
+    dnsLeakMode: 'BLOCK_NON_TUNNEL',
+  });
+  assert.equal(weakened.ok, false);
+  if (!weakened.ok) assert.equal(weakened.error.code, CoreErrorCode.POLICY_DOWNGRADE_DENIED);
+});
+ 
+test('SecurityEngine: enabling DUAL_STACK from a single-stack policy is rejected as a downgrade', () => {
+  const sec = new SecurityEngine({
+    ...SECURE_DEFAULT_POLICY,
+    ipStackMode: 'IPV4_ONLY',
+  });
+  const widened = sec.updatePolicy({
+    ...sec.getPolicy(),
+    ipStackMode: 'DUAL_STACK',
+  });
+  assert.equal(widened.ok, false);
+  if (!widened.ok) assert.equal(widened.error.code, CoreErrorCode.POLICY_DOWNGRADE_DENIED);
+  assert.equal(sec.getPolicy().ipStackMode, 'IPV4_ONLY');
+});
 
-  // Wrong port rejected
-  const wrongPort = sec.evaluatePacket(
-    { destinationIp: '203.0.113.10', destinationPort: 443, protocol: 'UDP', controlToken: minted.value },
-    baseEnv
-  );
-  assert.equal(wrongPort.verdict, 'DROP');
+test('SecurityEngine: blocks packet flow while network is TRANSITIONING or REVALIDATING', () => {
+  const sec = new SecurityEngine(SECURE_DEFAULT_POLICY);
+  for (const networkLifecycle of ['TRANSITIONING', 'REVALIDATING'] as const) {
+    const decision = sec.evaluatePacket(
+      { destinationIp: '203.0.113.50', protocol: 'TCP' },
+      {
+        tunnelState: TunnelState.CONNECTED,
+        tunInterfaceUp: true,
+        dnsHealthy: true,
+        network: 'WIFI',
+        networkLifecycle,
+        configTampered: false,
+        ipv4RouteHealthy: true,
+        ipv6RouteHealthy: true,
+      }
+    );
+    assert.equal(decision.verdict, 'DROP');
+    assert.equal(decision.ruleId, 'SEC-007-NETWORK-TRANSITION');
+  }
+});
 
-  // Expired rejected
-  now = 12_000;
-  const expired = sec.evaluatePacket(
-    { destinationIp: '203.0.113.10', destinationPort: 51820, protocol: 'UDP', controlToken: minted.value },
-    baseEnv
-  );
-  assert.equal(expired.verdict, 'DROP');
+test('SecurityEngine: no public API can mint a control-plane Kill Switch exemption', () => {
+  const sec = new SecurityEngine(SECURE_DEFAULT_POLICY);
+  assert.equal('issueControlEndpointToken' in sec, false);
+
+  const injectedPacket = {
+    destinationIp: '203.0.113.10',
+    destinationPort: 51820,
+    protocol: 'UDP',
+    controlToken: {
+      endpointIp: '203.0.113.10',
+      port: 51820,
+      expiresAtMs: Date.now() + 60_000,
+      __cipherControlTokenId: 'caller-forged',
+    },
+  };
+  const decision = sec.evaluatePacket(injectedPacket, {
+    tunnelState: TunnelState.DISCONNECTED,
+    tunInterfaceUp: true,
+    dnsHealthy: true,
+    network: 'WIFI',
+    configTampered: false,
+    ipv4RouteHealthy: true,
+    ipv6RouteHealthy: true,
+  });
+  assert.equal(decision.verdict, 'DROP');
+  assert.equal(decision.ruleId, 'SEC-010-KILL-SWITCH');
 });
 
 test('SecurityEngine: fails closed on missing context, unsupported protocol, and network lifecycle states', () => {
@@ -202,9 +292,10 @@ test('SecurityEngine: fails closed on missing context, unsupported protocol, and
   );
 });
 
-test('NetworkStateEngine: holds TRANSITIONING until explicit backend revalidation and rejects stale callbacks', () => {
+test('NetworkStateEngine: never promotes a network to ACTIVE without native attestation API', () => {
   const net = new NetworkStateEngine();
   assert.equal(net.isTrafficBlocked(), true);
+  assert.equal('confirmBackendRevalidation' in net, false);
 
   const wifi = net.onNetworkAvailable({
     networkId: 'net-wifi-1',
@@ -226,32 +317,19 @@ test('NetworkStateEngine: holds TRANSITIONING until explicit backend revalidatio
   });
   assert.equal(stale.ok, false);
   if (!stale.ok) assert.equal(stale.error.code, CoreErrorCode.STALE_CALLBACK);
+  assert.equal(net.beginRevalidation('net-wifi-1').ok, true);
+  assert.equal(net.getSnapshot().state, 'REVALIDATING');
+  assert.equal(net.isTrafficBlocked(), true);
 
-  // Unauthenticated confirmation must fail closed
-  const badConfirm = net.confirmBackendRevalidation('net-wifi-1', false);
-  assert.equal(badConfirm.ok, false);
-  assert.equal(net.getSnapshot().state, 'TRANSITIONING');
-
-  // Wrong networkId confirmation must fail closed
-  const wrongNet = net.confirmBackendRevalidation('net-other', true);
-  assert.equal(wrongNet.ok, false);
-
-  // Matching authenticated confirmation enables ACTIVE
-  const good = net.confirmBackendRevalidation('net-wifi-1', true);
-  assert.equal(good.ok, true);
-  assert.equal(net.getSnapshot().state, 'ACTIVE');
-  assert.equal(net.isTrafficBlocked(), false);
-
-  // Switch to Cellular drops straight back to TRANSITIONING
-  const cell = net.onNetworkAvailable({
-    networkId: 'net-cell-2',
-    interfaceName: 'rmnet0',
-    transport: 'CELLULAR',
+  const snapshot = net.onNetworkAvailable({
+    networkId: 'net-wifi-1',
+    interfaceName: 'wlan0',
+    transport: 'WIFI',
     osValidated: true,
     callbackSeq: 2,
   });
-  assert.equal(cell.ok, true);
-  assert.equal(net.getSnapshot().state, 'TRANSITIONING');
+  assert.equal(snapshot.ok, true);
+  assert.notEqual(net.getSnapshot().state, 'ACTIVE');
   assert.equal(net.isTrafficBlocked(), true);
 });
 
@@ -404,6 +482,7 @@ test('ResourceManager: bounded released history, disposal guard, and captured cl
 
   await mgr.dispose();
   assert.equal(mgr.isDisposed(), true);
+  assert.throws(() => mgr.resetCounters(), CoreError);
   assert.throws(() => mgr.acquire('FOREGROUND_SERVICE', 'after-dispose', () => {}), CoreError);
 });
 

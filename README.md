@@ -1,8 +1,8 @@
-# CIPHER-CORE (AARAG Lineage)
+# CYBER — CIPHER-CORE
 
-An independent, offline-first TypeScript VPN core architecture and interactive engineering workbench built with strict fail-closed invariants and explicit integration boundaries.
+CIPHER-CORE is the offline-first TypeScript security core and engineering workbench for the CYBER project. It is built around explicit trust boundaries and fail-closed invariants.
 
-> **Important Status Notice**: This repository is an **offline-first core and architectural workbench**, NOT a production VPN app. No external VPN servers, live WireGuard handshakes, or compiled Android APKs exist here.
+> **Important Status Notice**: This repository is an **offline-first core and architectural workbench**, NOT a production VPN app. No external VPN servers, real WireGuard backend, authenticated live handshake, compiled Android APK, OS packet interception, or verified leak protection exists here. Public control-plane exemptions and network activation are intentionally unavailable until a trusted native backend attestation boundary exists.
 
 ## Architecture
 - `core/` — Hardened offline core engines: 9-state `TunnelEngine`, `SecurityEngine`, `NetworkStateEngine`, `RoutingEngine`, `DnsEngine`, `KeyManagementEngine`, `ServerConfigEngine` + `TrustRootStore`, `ConnectionManager`, `ResourceManager`, `DiagnosticsEngine`, and WebCrypto helpers (`core/crypto`).
@@ -14,14 +14,23 @@ An independent, offline-first TypeScript VPN core architecture and interactive e
 - `src/` — Bilingual (AR/EN) engineering workbench UI decoupled from core policy logic.
 
 ## Verification Commands
+
+Install the exact dependency graph recorded in the committed lockfile:
+
 ```bash
 bun install --frozen-lockfile --ignore-scripts
+bun audit
 npm run lint
 npm run build
-npx tsx --test tests/unit/core.test.ts tests/integration/lifecycle.test.ts tests/property/invariants.test.ts tests/fuzz/parsers.test.ts tests/adversarial/security.test.ts tests/regression/regressions.test.ts
-npx tsx tests/mutation/mutation_check.ts
-npx tsx benchmarks/core.bench.ts
+./node_modules/.bin/tsx --test tests/unit/core.test.ts tests/integration/lifecycle.test.ts tests/property/invariants.test.ts tests/fuzz/parsers.test.ts tests/adversarial/security.test.ts tests/regression/regressions.test.ts
+./node_modules/.bin/tsx tests/mutation/mutation_check.ts
+./node_modules/.bin/tsx benchmarks/core.bench.ts
 ```
+
+**Lockfile status:** `bun.lock` is committed. CI uses `bun install --frozen-lockfile` and fails closed if the manifest and lockfile disagree. To intentionally update dependencies, run `bun install --ignore-scripts`, review the lockfile diff and vulnerability audit, then commit both manifest and lockfile together.
 
 ## Documentation
 See `docs/IMPLEMENTATION_STATUS.md`, `docs/THREAT_MODEL.md`, `docs/CRYPTOGRAPHY.md`, `docs/ANDROID_INTEGRATION.md`, `docs/WIREGUARD_INTEGRATION.md`, and `docs/LIMITATIONS.md`.
+
+
+**Remediation branch note:** The first CI run on this branch is configured to commit the generated `bun.lock` to the branch. Once that file is present, dependency installation switches to frozen-lockfile mode. This bootstrap write is limited to the remediation branch; the workflow permission will be reduced again after the lockfile is pinned.

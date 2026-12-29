@@ -18,9 +18,10 @@ import java.util.concurrent.atomic.AtomicLong
  * - Never overwrites Transitioning directly with Active inside onAvailable().
  * - Uses monotonic callback sequence tracking and activeNetworkId matching to
  *   prevent out-of-order/stale callback restoration.
- * - Holds traffic in a fail-closed Transitioning/Revalidating state until the
- *   tunnel backend explicitly calls confirmBackendRevalidation() with a valid
- *   authenticated handshake on the CURRENT network handle.
+ * - Holds traffic in a fail-closed Transitioning/Revalidating state.
+ * - No public Boolean confirmation method exists. This offline boundary cannot
+ *   transition to Active until a trusted native handshake-attestation interface
+ *   has been implemented and verified.
  */
 sealed interface PlatformNetworkState {
     data object Unavailable : PlatformNetworkState
@@ -92,28 +93,6 @@ class NetworkTransitionMonitor(
     fun beginRevalidation(networkId: Long): Boolean = synchronized(lock) {
         if (activeNetworkId != networkId) return false
         _state.value = PlatformNetworkState.Revalidating(networkId, activeTransport)
-        return true
-    }
-
-    /**
-     * Explicit gate: Active is reachable ONLY when the tunnel backend confirms
-     * an authenticated handshake on the currently active network handle.
-     */
-    fun confirmBackendRevalidation(
-        networkId: Long,
-        authenticatedHandshakeConfirmed: Boolean,
-        osValidated: Boolean,
-    ): Boolean = synchronized(lock) {
-        if (activeNetworkId != networkId) return false
-        if (!authenticatedHandshakeConfirmed) {
-            _state.value = PlatformNetworkState.Transitioning(networkId, activeTransport)
-            return false
-        }
-        val current = _state.value
-        if (current !is PlatformNetworkState.Transitioning && current !is PlatformNetworkState.Revalidating) {
-            return false
-        }
-        _state.value = PlatformNetworkState.Active(networkId, activeTransport, osValidated)
         return true
     }
 
