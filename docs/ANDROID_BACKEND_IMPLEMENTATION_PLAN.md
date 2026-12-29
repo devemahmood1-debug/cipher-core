@@ -53,8 +53,10 @@ Upstream: [OpenVPN 3 Core](https://github.com/OpenVPN/openvpn3).
 
 - WSTunnel is not a VPN protocol and does not replace WireGuard encryption. It is an encapsulation/forwarding layer for traffic that is already protected by the VPN protocol.
 - The upstream project has a Rust library crate as well as a CLI. The existence of an Android CLI binary does not prove that running a child process inside a production Android app is safe or reliable.
-- Preferred investigation path: a small Rust/JNI proof-of-concept using the library crate, with explicit start/stop, cancellation, bounded buffers, and descriptor ownership.
-- Upstream documentation warns that certificate verification is disabled by default in some modes and that its embedded self-signed certificate is not a production trust model. Production configuration must enable certificate verification and use an explicitly managed trust root.
+- The upstream workspace contains a Rust crate and CLI, but it does not provide a stable Android AAR/JNI contract. Upstream discussion has described embedding as requiring refactoring; later discussion points to library entrypoints, so the exact current API must be verified against a pinned release rather than assumed.
+- A reported Android binary issue in an upstream release involved an uninitialized Android NDK context. This is not proof that every release fails, but it makes an Android device proof-of-concept mandatory before choosing this implementation.
+- Preferred investigation path: a small Rust/JNI proof-of-concept against a pinned upstream commit, with explicit Android context initialization, start/stop, cancellation, bounded buffers, and descriptor ownership. Do not rely on executing a CLI sidecar as the production design.
+- Upstream documentation warns against relying on its shared embedded self-signed certificate. Production configuration must use an explicitly managed server trust root and verify the peer certificate.
 - A WireGuard-over-WSTunnel profile must route the WSTunnel server endpoint outside the VPN to prevent a routing loop, protect/bind its control socket to the intended underlying network, and validate MTU/fragmentation behavior.
 
 Upstream: [WSTunnel](https://github.com/erebe/wstunnel), [WSTunnel documentation](https://wstunnel.com/docs/).
