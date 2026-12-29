@@ -331,6 +331,32 @@ export class TunnelEngine {
       );
     }
 
+    // There is no trusted native WireGuard backend in this repository yet.
+    // A caller-supplied JavaScript object claiming kind='REAL' cannot establish
+    // authenticity, even if it returns plausible HandshakeEvidence.
+    if (backend.kind === 'REAL') {
+      this.recordTransition(
+        this.currentState,
+        TunnelState.CONNECTED,
+        'Rejected REAL backend: trusted native attestation is not implemented',
+        'REJECTED'
+      );
+      return Promise.resolve(
+        err(
+          new CoreError(
+            CoreErrorCode.BACKEND_NOT_IMPLEMENTED,
+            'REAL backends are disabled until a maintained native WireGuard backend and verifiable attestation bridge are integrated.'
+          )
+        )
+      );
+    }
+
+    if (backend.kind !== 'SIMULATED_OFFLINE') {
+      return Promise.resolve(
+        err(new CoreError(CoreErrorCode.INVALID_CONFIG, 'Unknown or unsupported backend kind.'))
+      );
+    }
+
     if (backend.kind === 'SIMULATED_OFFLINE' && !this.allowSimulatedBackend) {
       this.recordTransition(
         this.currentState,
@@ -598,7 +624,7 @@ export class TunnelEngine {
           'REAL backend must provide authenticated CRYPTOGRAPHIC_NOISE_IK handshake evidence.'
         );
       }
-    } else if (evidence.evidenceType !== 'OFFLINE_SIMULATION_ONLY') {
+    } else if (evidence.authenticated || evidence.evidenceType !== 'OFFLINE_SIMULATION_ONLY') {
       throw new CoreError(
         CoreErrorCode.HANDSHAKE_UNVERIFIED,
         'Simulated backend cannot claim CRYPTOGRAPHIC_NOISE_IK evidence.'
