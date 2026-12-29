@@ -179,7 +179,14 @@ export class CyberCore {
       ));
     }
     try {
-      return plugin.validateConfig(input);
+      const result = plugin.validateConfig(input);
+      if (!result || typeof result !== 'object' || typeof result.ok !== 'boolean') {
+        return err(new CoreError(
+          CoreErrorCode.COMPONENT_CRASH,
+          `Protocol adapter ${plugin.descriptor.id} returned an invalid configuration result.`
+        ));
+      }
+      return result;
     } catch {
       return err(new CoreError(
         CoreErrorCode.COMPONENT_CRASH,
@@ -248,8 +255,29 @@ export class CyberCore {
       ));
     }
 
+    if (!driverResult || typeof driverResult !== 'object' ||
+        typeof driverResult.ok !== 'boolean') {
+      return err(new CoreError(
+        CoreErrorCode.COMPONENT_CRASH,
+        `Protocol adapter ${plugin.descriptor.id} returned an invalid backend result.`
+      ));
+    }
     if (!driverResult.ok) return err(driverResult.error);
-    if (driverResult.value.backendId !== plugin.descriptor.id) {
+
+    const driver = driverResult.value as unknown;
+    if (!driver || typeof driver !== 'object' ||
+        typeof (driver as TunnelBackendDriver).backendId !== 'string' ||
+        typeof (driver as TunnelBackendDriver).prepare !== 'function' ||
+        typeof (driver as TunnelBackendDriver).connect !== 'function' ||
+        typeof (driver as TunnelBackendDriver).verifyHandshake !== 'function' ||
+        typeof (driver as TunnelBackendDriver).teardown !== 'function' ||
+        !['REAL', 'SIMULATED_OFFLINE'].includes((driver as TunnelBackendDriver).kind)) {
+      return err(new CoreError(
+        CoreErrorCode.COMPONENT_CRASH,
+        `Protocol adapter ${plugin.descriptor.id} returned a malformed backend driver.`
+      ));
+    }
+    if ((driver as TunnelBackendDriver).backendId !== plugin.descriptor.id) {
       return err(new CoreError(
         CoreErrorCode.INVALID_CONFIG,
         'Protocol adapter returned a backend driver with a mismatched backend ID.'
@@ -258,7 +286,7 @@ export class CyberCore {
 
     // TunnelEngine remains the sole authority for connection state and rejects
     // JavaScript REAL drivers until native backend attestation is available.
-    return this.tunnel.connect(driverResult.value, options.timeoutMs);
+    return this.tunnel.connect(driver as TunnelBackendDriver, options.timeoutMs);
   }
 
   public registerProtocol(descriptor: ProtocolAdapterDescriptor): void {
