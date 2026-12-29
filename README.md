@@ -43,7 +43,7 @@ The adapter registry checks declared protocol/transport/encapsulation compatibil
 - `src/` — React/Vite engineering workbench; not a dependency of the published Core package.
 - `tests/` — unit, integration, property, fuzz, adversarial, regression, and mutation tests.
 
-Protocol and transport boundaries are documented in [the support matrix](docs/PROTOCOL_TRANSPORT_SUPPORT_MATRIX.md). The library/application split is specified in [the architecture document](docs/OPEN_SOURCE_LIBRARY_ARCHITECTURE.md).
+Protocol and transport boundaries are documented in [the support matrix](docs/PROTOCOL_TRANSPORT_SUPPORT_MATRIX.md). The library/application split is specified in [the architecture document](docs/OPEN_SOURCE_LIBRARY_ARCHITECTURE.md). The public facade and adapter resolution contract are documented in [CYBER Core API](docs/CYBER_CORE_API.md).
 
 ## Build and verification
 
