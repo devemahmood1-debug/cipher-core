@@ -176,4 +176,11 @@ test('P-256 native attestation: rejects malformed payloads without throwing', as
   const result = await verifier.verify(malformed, context, 10_500);
   assert.equal(result.ok, false);
   if (!result.ok) assert.equal(result.error.code, CoreErrorCode.HANDSHAKE_UNVERIFIED);
+
+  const invalidSession = {
+    ...evidence,
+    payload: { ...evidence.payload, sessionId: 'session\\u0000bad' },
+  } as unknown as NativeAttestationEvidence;
+  const invalidSessionResult = await verifier.verify(invalidSession, context, 10_500);
+  assert.equal(invalidSessionResult.ok, false);
 });
