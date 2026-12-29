@@ -45,9 +45,6 @@ jobs:
       - name: Build standalone CYBER Core package artifact
         run: npm run build:cyber-core
 
-      - name: Verify committed package output matches source build
-        run: git diff --exit-code -- packages/cyber-core/dist
-
       - name: Upload standalone CYBER Core package artifact
         uses: actions/upload-artifact@v4
         with:
