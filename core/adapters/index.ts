@@ -64,7 +64,7 @@ function validateDescriptor(descriptor: AdapterDescriptor): void {
   if (!SEMVER_PATTERN.test(descriptor.version)) {
     throw new TypeError(`Adapter ${descriptor.id} must declare a semantic version.`);
   }
-  if (!Array.isArray(descriptor.status) && ![
+  if (![
     'IMPLEMENTED_AND_TESTED',
     'IMPLEMENTED_UNVERIFIED',
     'CONFIG_VALIDATION_ONLY',
