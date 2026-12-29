@@ -96,7 +96,7 @@ test('CyberCore: disposal is idempotent, terminal, and releases owned resources'
 
   assert.deepEqual(first, concurrent);
   assert.equal(core.isDisposed(), true);
-  assert.equal(core.resources.isDisposed(), true);
+  assert.equal(core.getResourceSnapshot().disposed, true);
   assert.equal(core.getNetworkSnapshot().state, 'UNAVAILABLE');
   assert.equal(core.getState(), TunnelState.DISCONNECTED);
   assert.deepEqual(await core.disconnect(), first.tunnel);
