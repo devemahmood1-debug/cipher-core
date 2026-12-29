@@ -173,7 +173,13 @@ export class AdapterRegistry {
     }));
   }
 
-  /**\n   * protocolTransport is the protocol's native/inner transport. When an\n   * encapsulation is selected, outerTransport is the separate transport\n   * carrying the encapsulated traffic (e.g. WireGuard UDP inside WSTunnel/TCP).\n   */\n  public resolve(\n    protocol: ProtocolId,
+  /**
+   * protocolTransport is the protocol's native/inner transport. When an
+   * encapsulation is selected, outerTransport is the separate transport
+   * carrying the encapsulated traffic (e.g. WireGuard UDP inside WSTunnel/TCP).
+   */
+  public resolve(
+    protocol: ProtocolId,
     protocolTransport: TransportId,
     encapsulation?: EncapsulationId,
     outerTransport?: TransportId
