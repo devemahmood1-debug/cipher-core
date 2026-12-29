@@ -28,7 +28,6 @@
     "node": ">=22"
   },
   "scripts": {
-    "prepare": "node ./scripts/build.mjs",
     "build": "node ./scripts/build.mjs",
     "test:smoke": "node ./scripts/smoke-test.mjs"
   },
