@@ -325,24 +325,5 @@ export class SecurityEngine {
     return out;
   }
 
-  private pruneExpiredTokens(): void {
-    const now = this.clock();
-    for (const [id, rec] of this.issuedTokens.entries()) {
-      if (rec.revoked || now > rec.expiresAtMs) {
-        this.issuedTokens.delete(id);
-      }
-    }
-  }
 
-  private generateTokenId(): string {
-    const bytes = new Uint8Array(16);
-    if (!globalThis.crypto || typeof globalThis.crypto.getRandomValues !== 'function') {
-      throw new CoreError(
-        CoreErrorCode.CRYPTO_UNAVAILABLE,
-        'CSPRNG unavailable; refusing to mint control token.'
-      );
-    }
-    globalThis.crypto.getRandomValues(bytes);
-    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  }
 }
