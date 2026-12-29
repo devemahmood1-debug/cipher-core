@@ -51,6 +51,7 @@ export class CyberCore {
   private readonly dns: DnsEngine;
   private readonly connection: ConnectionManager;
 
+  private readonly subscriptions = new Set<() => void>();
   private disposed = false;
   private disposePromise: Promise<CyberCoreDisposeResult> | null = null;
 
@@ -129,7 +130,11 @@ export class CyberCore {
     listener: (state: TunnelState, record: TransitionRecord) => void
   ): () => void {
     this.assertActive();
-    return this.tunnel.subscribe(listener);
+    const unsubscribe = this.tunnel.subscribe(listener);
+    this.subscriptions.add(unsubscribe);
+    return () => {
+      if (this.subscriptions.delete(unsubscribe)) unsubscribe();
+    };
   }
 
   public onDeviceSleep(): void {
@@ -224,6 +229,8 @@ export class CyberCore {
 
     this.disposed = true;
     this.connection.cancelRetries();
+    for (const unsubscribe of this.subscriptions) unsubscribe();
+    this.subscriptions.clear();
 
     this.disposePromise = (async (): Promise<CyberCoreDisposeResult> => {
       let tunnel: Result<TunnelState> | null = null;
