@@ -28,7 +28,7 @@ This document records implementation choices based on the upstream projects and 
 - Use the official `com.wireguard.android:tunnel` artifact and upstream API.
 - Pin an exact verified artifact version and checksum in the Android adapter build; do not use a floating version.
 - Keep WireGuard's native UDP behavior. To carry it through WSTunnel, the outer TCP/WebSocket path must be a distinct encapsulation layer.
-- The native adapter must own the WireGuard tunnel lifecycle and expose verifiable handshake/session evidence to the trusted Android boundary.
+- The native adapter must own the WireGuard tunnel lifecycle and expose verifiable handshake/session evidence to the trusted Android boundary. The documented public `Backend`/`Statistics` APIs expose state and peer RX/TX counters but do not document a latest-handshake timestamp; `Tunnel.State.UP` alone is not handshake proof. The adapter must prove a supported native handshake-evidence path or keep the REAL-driver gate closed.
 
 Upstream: [WireGuard Android](https://github.com/WireGuard/wireguard-android).
 
