@@ -21,4 +21,3 @@ if (!existsSync(join(distRoot, 'index.js')) || !existsSync(join(distRoot, 'index
   throw new Error('CYBER Core build did not produce both ESM and declaration entry points.');
 }
 
-console.log('CYBER Core standalone ESM package build completed.');
