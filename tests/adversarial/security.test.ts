@@ -18,28 +18,24 @@ import {
 import { createSimulatedOfflineBackend } from '../../platform';
 import { WireGuardProtocolAdapter } from '../../protocol';
 
-test('Adversarial: forged controlToken object cannot bypass Kill Switch', () => {
+test('Adversarial: no caller-controlled control-plane exemption can bypass Kill Switch', () => {
   const sec = new SecurityEngine(SECURE_DEFAULT_POLICY);
-  const forged = {
-    endpointIp: '198.51.100.77',
-    port: 443,
-    expiresAtMs: Date.now() + 60_000,
-    __cipherControlTokenId: 'forged-deadbeef',
-  };
-  const d = sec.evaluatePacket(
-    { destinationIp: '198.51.100.77', destinationPort: 443, protocol: 'TCP', controlToken: forged },
+  assert.equal('issueControlEndpointToken' in sec, false);
+
+  const decision = sec.evaluatePacket(
+    { destinationIp: '198.51.100.77', protocol: 'TCP' },
     {
       tunnelState: TunnelState.DISCONNECTED,
-      tunInterfaceUp: false,
-      dnsHealthy: false,
+      tunInterfaceUp: true,
+      dnsHealthy: true,
       network: 'WIFI',
       configTampered: false,
-      ipv4RouteHealthy: false,
-      ipv6RouteHealthy: false,
+      ipv4RouteHealthy: true,
+      ipv6RouteHealthy: true,
     }
   );
-  assert.equal(d.verdict, 'DROP');
-  assert.equal(d.ruleId, 'SEC-005-CONTROL-DENIED');
+  assert.equal(decision.verdict, 'DROP');
+  assert.equal(decision.ruleId, 'SEC-010-KILL-SWITCH');
 });
 
 test('Adversarial: simulated backend lying with CRYPTOGRAPHIC_NOISE_IK evidence is rejected', async () => {
