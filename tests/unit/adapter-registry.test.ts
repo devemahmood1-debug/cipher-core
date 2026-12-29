@@ -51,11 +51,15 @@ test('AdapterRegistry: separates protocol, transport, and encapsulation axes', (
     reason: 'PROTOCOL_TRANSPORT_MISMATCH',
   });
   assert.deepEqual(registry.resolve('WIREGUARD', 'UDP', 'WSTUNNEL', 'TCP'), {
-    compatible: false,
+    compatible: true,
     executable: false,
     reason: 'COMPATIBLE_BUT_NOT_ATTESTED',
   });
-  assert.deepEqual(registry.resolve('WIREGUARD', 'UDP', 'WSTUNNEL'), {\n    compatible: false,\n    executable: false,\n    reason: 'ENCAPSULATION_MISMATCH',\n  });
+  assert.deepEqual(registry.resolve('WIREGUARD', 'UDP', 'WSTUNNEL'), {
+    compatible: false,
+    executable: false,
+    reason: 'ENCAPSULATION_MISMATCH',
+  });
 });
 
 test('AdapterRegistry: rejects duplicate protocol registrations', () => {
