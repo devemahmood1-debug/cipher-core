@@ -39,6 +39,9 @@ try {
   }, null, 2));
 
   const gitSpecifier = `github:devemahmood1-debug/cipher-core#${commit}&path:/packages/cyber-core`;
+  const exactBuildKey = `cyber-core@https://codeload.github.com/devemahmood1-debug/cipher-core/tar.gz/${commit}#path:/packages/cyber-core`;
+  writeFileSync(join(consumerRoot, 'pnpm-workspace.yaml'),
+    `allowBuilds:\n  "${exactBuildKey}": true\n`);
   run('pnpm', ['add', gitSpecifier], consumerRoot);
 
   writeFileSync(join(consumerRoot, 'consumer.mjs'), `import assert from 'node:assert/strict';
