@@ -31,7 +31,10 @@ try {
     throw new Error('npm pack did not return a valid package manifest.');
   }
 
-  assert.equal(pack.name, 'cyber-core');\n  assert.equal(pack.version, '0.1.0');\n  const packedFiles = new Set(pack.files.map((file) => file.path));\n  for (const required of ['package.json', 'dist/index.js', 'dist/types/index.d.ts', 'README.md', 'LICENSE']) {
+  assert.equal(pack.name, 'cyber-core');
+  assert.equal(pack.version, '0.1.0');
+  const packedFiles = new Set(pack.files.map((file) => file.path));
+  for (const required of ['package.json', 'dist/index.js', 'dist/types/index.d.ts', 'README.md', 'LICENSE']) {
     assert.equal(packedFiles.has(required), true, `Package is missing required file: ${required}`);
   }
   for (const forbidden of ['src/', 'scripts/', 'consumer-fixture/', 'android/', 'platform/', 'protocol/']) {
