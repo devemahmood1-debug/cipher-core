@@ -11,7 +11,7 @@
  * 5. Marks a mutant SURVIVED when tests still exit zero (real test gap!).
  * 6. Restores source and deletes the temporary directory cleanly in `finally`.
  *
- * Run with: npx tsx tests/mutation/mutation_check.ts
+ * Run with: ./node_modules/.bin/tsx tests/mutation/mutation_check.ts
  */
 
 import fs from 'node:fs';
@@ -52,7 +52,7 @@ const MUTANTS: readonly SourceMutant[] = [
   {
     id: 'MUT-SEC-03',
     file: 'core/security/index.ts',
-    description: 'Skip control endpoint token destination/port match check',
+    description: 'Disable fail-closed traffic block during network transition',
     target: 'if (isTransitioning && this.policy.blockDuringNetworkTransition) {',
     replacement: 'if (false && isTransitioning && this.policy.blockDuringNetworkTransition) {',
     testFiles: ['tests/unit/core.test.ts', 'tests/adversarial/security.test.ts'],
