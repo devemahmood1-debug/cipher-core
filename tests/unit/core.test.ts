@@ -100,6 +100,33 @@ test('FSM: direct transition(CONNECTED) is rejected without internal auth gate',
   assert.equal(engine.getState(), TunnelState.HANDSHAKING);
 });
 
+test('TunnelEngine: caller-supplied REAL backend is rejected until native attestation exists', async () => {
+  const engine = new TunnelEngine();
+  const fakeRealBackend = {
+    backendId: 'caller-forged-real-driver',
+    kind: 'REAL' as const,
+    prepare: async () => ({ ok: true as const, value: undefined }),
+    connect: async () => ({ ok: true as const, value: undefined }),
+    verifyHandshake: async () => ({
+      ok: true as const,
+      value: {
+        authenticated: true,
+        backendKind: 'REAL' as const,
+        peerKeyFingerprint: 'FORGED-FINGERPRINT-1234',
+        verifiedAtMs: Date.now(),
+        evidenceType: 'CRYPTOGRAPHIC_NOISE_IK' as const,
+      },
+    }),
+    teardown: async () => {},
+  };
+
+  const result = await engine.connect(fakeRealBackend);
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.error.code, CoreErrorCode.BACKEND_NOT_IMPLEMENTED);
+  assert.equal(engine.getState(), TunnelState.DISCONNECTED);
+  assert.equal(engine.isAuthenticatedRealTunnel(), false);
+});
+
 test('FSM: explicit SIMULATED_OFFLINE backend connects only with opt-in and never claims real tunnel', async () => {
   const resources = new ResourceManager();
   const engine = new TunnelEngine({ resources, allowSimulatedBackend: true });
