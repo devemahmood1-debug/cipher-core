@@ -166,6 +166,24 @@ const MUTANTS: readonly SourceMutant[] = [
     testFiles: ['tests/unit/core.test.ts'],
     critical: true,
   },
+  {
+    id: 'MUT-TUN-17',
+    file: 'core/tunnel/index.ts',
+    description: 'Allow caller-supplied REAL backend without native attestation',
+    target: "if (backend.kind === 'REAL') {",
+    replacement: "if (false && backend.kind === 'REAL') {",
+    testFiles: ['tests/unit/core.test.ts'],
+    critical: true,
+  },
+  {
+    id: 'MUT-POL-18',
+    file: 'core/security/index.ts',
+    description: 'Allow widening a single-stack policy to DUAL_STACK',
+    target: "if (prev.ipStackMode !== 'DUAL_STACK' && next.ipStackMode === 'DUAL_STACK') {",
+    replacement: "if (false && prev.ipStackMode !== 'DUAL_STACK' && next.ipStackMode === 'DUAL_STACK') {",
+    testFiles: ['tests/unit/core.test.ts'],
+    critical: true,
+  },
 ];
 
 interface TestRunResult {
