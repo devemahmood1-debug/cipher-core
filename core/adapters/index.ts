@@ -48,7 +48,7 @@ export type AdapterDescriptor =
   | EncapsulationAdapterDescriptor;
 
 export type CompatibilityResult =
-  | { readonly compatible: true; readonly executable: boolean; readonly reason: 'COMPATIBLE' | 'IMPLEMENTATION_NOT_VERIFIED' }
+  | { readonly compatible: true; readonly executable: false; readonly reason: 'COMPATIBLE_BUT_NOT_ATTESTED' }
   | { readonly compatible: false; readonly executable: false; readonly reason: 'UNKNOWN_PROTOCOL' | 'UNKNOWN_TRANSPORT' | 'PROTOCOL_TRANSPORT_MISMATCH' | 'UNKNOWN_ENCAPSULATION' | 'ENCAPSULATION_MISMATCH' };
 
 const ID_PATTERN = /^[a-z][a-z0-9-]{1,63}$/;
