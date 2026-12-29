@@ -6,7 +6,7 @@ CYBER is a modular VPN core project. The public deliverable is a reusable platfo
 
 ## Install CYBER Core from GitHub
 
-Requirements: Node.js 22+ and pnpm 12+.
+Requirements: Node.js 22+ and pnpm 12.7+.
 
 ```bash
 pnpm add "github:devemahmood1-debug/cipher-core#path:/packages/cyber-core" --allow-build="cyber-core@git+https://github.com/devemahmood1-debug/cipher-core.git"
