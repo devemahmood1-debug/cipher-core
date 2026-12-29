@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -31,11 +31,10 @@ try {
     throw new Error('npm pack did not return a valid package manifest.');
   }
 
-  const packedFiles = new Set(pack.files.map((file) => file.path));
-  for (const required of ['dist/index.js', 'dist/types/index.d.ts', 'README.md', 'LICENSE']) {
+  assert.equal(pack.name, 'cyber-core');\n  assert.equal(pack.version, '0.1.0');\n  const packedFiles = new Set(pack.files.map((file) => file.path));\n  for (const required of ['package.json', 'dist/index.js', 'dist/types/index.d.ts', 'README.md', 'LICENSE']) {
     assert.equal(packedFiles.has(required), true, `Package is missing required file: ${required}`);
   }
-  for (const forbidden of ['src/', 'scripts/', 'consumer-fixture/']) {
+  for (const forbidden of ['src/', 'scripts/', 'consumer-fixture/', 'android/', 'platform/', 'protocol/']) {
     assert.equal([...packedFiles].some((file) => file.startsWith(forbidden)), false,
       `Development-only content leaked into package: ${forbidden}`);
   }
@@ -48,7 +47,7 @@ try {
   }, null, 2));
 
   const tarballPath = join(temporaryRoot, pack.filename);
-  run('npm', ['install', '--offline', '--ignore-scripts', '--prefix', consumerRoot, tarballPath], packageRoot);
+  run('npm', ['install', '--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--prefix', consumerRoot, tarballPath], packageRoot);
 
   writeFileSync(join(consumerRoot, 'consumer.mjs'), `import assert from 'node:assert/strict';
 import { AdapterRegistry, parseIp } from 'cyber-core';
