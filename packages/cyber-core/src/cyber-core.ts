@@ -2,10 +2,10 @@ import { AdapterRegistry, type AdapterDescriptor, type CompatibilityResult, type
 import { ConnectionManager, type BackoffConfig } from './connection/index.js';
 import { DnsEngine, type DnsConfig } from './dns/index.js';
 import { CoreError, CoreErrorCode, type Result } from './errors.js';
-import { DiagnosticsEngine, type DiagnosticsOptions } from './diagnostics/index.js';
+import { DiagnosticsEngine, type DiagnosticsOptions, type LogEntry, type LogLevel } from './diagnostics/index.js';
 import { NetworkStateEngine, type NetworkSnapshot } from './network/index.js';
 import { type CorePolicy } from './policy/index.js';
-import { ResourceManager } from './resources/index.js';
+import { ResourceManager, type ResourceSnapshot } from './resources/index.js';
 import { RoutingEngine, type RoutingEngineInput, type RoutingPlan } from './routing/index.js';
 import { SecurityEngine } from './security/index.js';
 import { TunnelEngine, type TunnelBackendDriver, type TunnelEngineOptions, type TunnelState } from './tunnel/index.js';
@@ -42,14 +42,14 @@ export interface CyberCoreDisposeResult {
  */
 export class CyberCore {
   private readonly adapterRegistry: AdapterRegistry;
-  public readonly diagnostics: DiagnosticsEngine;
-  public readonly resources: ResourceManager;
-  public readonly tunnel: TunnelEngine;
-  public readonly security: SecurityEngine;
-  public readonly network: NetworkStateEngine;
-  public readonly routing: RoutingEngine;
-  public readonly dns: DnsEngine;
-  public readonly connection: ConnectionManager;
+  private readonly diagnostics: DiagnosticsEngine;
+  private readonly resources: ResourceManager;
+  private readonly tunnel: TunnelEngine;
+  private readonly security: SecurityEngine;
+  private readonly network: NetworkStateEngine;
+  private readonly routing: RoutingEngine;
+  private readonly dns: DnsEngine;
+  private readonly connection: ConnectionManager;
 
   private disposed = false;
   private disposePromise: Promise<CyberCoreDisposeResult> | null = null;
@@ -87,6 +87,71 @@ export class CyberCore {
 
   public getNetworkSnapshot(): NetworkSnapshot {
     return this.network.getSnapshot();
+  }
+
+  public isTrafficBlocked(): boolean {
+    return this.network.isTrafficBlocked();
+  }
+
+  public getConnectionMode(): BackendKind | null {
+    return this.tunnel.getConnectionMode();
+  }
+
+  public getLastError(): ReturnType<TunnelEngine['getLastError']> {
+    return this.tunnel.getLastError();
+  }
+
+  public getActiveBackendId(): string | null {
+    return this.tunnel.getActiveBackendId();
+  }
+
+  public getTunnelHistory(): readonly TransitionRecord[] {
+    return this.tunnel.getHistory();
+  }
+
+  public getResourceSnapshot(): ResourceSnapshot {
+    return this.resources.snapshot();
+  }
+
+  public getDiagnosticsEntries(level?: LogLevel): readonly LogEntry[] {
+    return this.diagnostics.getEntries(level);
+  }
+
+  public getRedactedDiagnosticsExport(): string {
+    return this.diagnostics.getRedactedExport();
+  }
+
+  public getReconnectAttemptCount(): number {
+    return this.connection.getAttemptCount();
+  }
+
+  public subscribe(
+    listener: (state: TunnelState, record: TransitionRecord) => void
+  ): () => void {
+    this.assertActive();
+    return this.tunnel.subscribe(listener);
+  }
+
+  public onDeviceSleep(): void {
+    this.assertActive();
+    this.connection.onDeviceSleep();
+  }
+
+  public onDeviceResume(): void {
+    this.assertActive();
+    this.connection.onDeviceResume();
+  }
+
+  public onNetworkLoss(): Result<TunnelState> {
+    this.assertActive();
+    return this.connection.onNetworkLoss();
+  }
+
+  public reconnectWithBackoff(
+    options: Parameters<ConnectionManager['reconnectWithBackoff']>[0]
+  ): ReturnType<ConnectionManager['reconnectWithBackoff']> {
+    this.assertActive();
+    return this.connection.reconnectWithBackoff(options);
   }
 
   public registerProtocol(descriptor: ProtocolAdapterDescriptor): void {
