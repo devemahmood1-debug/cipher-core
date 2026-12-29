@@ -1,6 +1,6 @@
-import { AdapterRegistry, parseIp } from 'cyber-core';
+import { CyberCore, parseIp } from 'cyber-core';
 
-const registry = new AdapterRegistry();
+const registry = new CyberCore();
 registry.registerProtocol({
   id: 'consumer-wireguard',
   version: '0.1.0',
@@ -16,6 +16,6 @@ if (parsed.ok) {
   void family;
 }
 
-const resolution = registry.resolve('WIREGUARD', 'UDP');
+const resolution = registry.resolveAdapter('WIREGUARD', 'UDP');
 const executable: false = resolution.executable;
 void executable;
