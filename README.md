@@ -19,7 +19,7 @@ The target distribution is a public, reusable CYBER Core library plus a separate
 - `benchmarks/` — Reproducible in-memory offline microbenchmarks.
 - `src/` — Bilingual (AR/EN) engineering workbench UI decoupled from core policy logic.
 
-## Package Build\n\nThe isolated package artifact is built and smoke-tested in CI:\n\n```bash\nnpm run build:cyber-core\nnpm run test:cyber-core\n```\n\nSee `packages/cyber-core/README.md` and `docs/PACKAGE_DISTRIBUTION.md`. This internal package directory is not yet independently installable from the GitHub repository root.\n\n## Verification Commands
+## Package Build\n\nThe isolated package artifact is built and smoke-tested in CI:\n\n```bash\nnpm run build:cyber-core\nnpm run test:cyber-core\nnpm run test:cyber-core:types\n```\n\nSee `packages/cyber-core/README.md` and `docs/PACKAGE_DISTRIBUTION.md`. This internal package directory is not yet independently installable from the GitHub repository root.\n\n## Verification Commands
 
 Install the exact dependency graph recorded in the committed lockfile:
 
@@ -28,7 +28,7 @@ bun install --frozen-lockfile --ignore-scripts
 bun audit
 npm run lint
 npm run build
-./node_modules/.bin/tsx --test tests/unit/core.test.ts tests/integration/lifecycle.test.ts tests/property/invariants.test.ts tests/fuzz/parsers.test.ts tests/adversarial/security.test.ts tests/regression/regressions.test.ts
+./node_modules/.bin/tsx --test tests/unit/core.test.ts tests/unit/adapter-registry.test.ts tests/integration/lifecycle.test.ts tests/property/invariants.test.ts tests/fuzz/parsers.test.ts tests/adversarial/security.test.ts tests/regression/regressions.test.ts
 ./node_modules/.bin/tsx tests/mutation/mutation_check.ts
 ./node_modules/.bin/tsx benchmarks/core.bench.ts
 ```
