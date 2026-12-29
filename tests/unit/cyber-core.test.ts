@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CyberCore,
+  CoreError,
   CoreErrorCode,
   SECURE_DEFAULT_POLICY,
   TunnelState,
@@ -117,4 +118,35 @@ test('CyberCore: disposal is idempotent, terminal, and releases owned resources'
   assert.deepEqual(await core.disconnect(), first.tunnel);
   assert.throws(() => core.registerProtocol(protocol), /disposed/);
   assert.throws(() => core.connect(), /disposed/);
+});
+
+
+test('CyberCore: protocol adapter context receives fresh session IDs and monotonic epochs', async () => {
+  const core = new CyberCore();
+  const contexts: Array<{ sessionId: string; sessionEpoch: number; networkGeneration: number }> = [];
+  core.registerProtocolAdapter({
+    descriptor: protocol,
+    validateConfig: (input) => ({ ok: true as const, value: input }),
+    createBackendDriver: (_config, context) => {
+      contexts.push(context);
+      return {
+        ok: false as const,
+        error: new CoreError(CoreErrorCode.BACKEND_NOT_IMPLEMENTED, 'Test intentionally stops before backend creation.'),
+      };
+    },
+  });
+
+  const first = await core.connectWithProtocol('WIREGUARD', 'UDP', {});
+  const second = await core.connectWithProtocol('WIREGUARD', 'UDP', {});
+
+  assert.equal(first.ok, false);
+  assert.equal(second.ok, false);
+  assert.equal(contexts.length, 2);
+  assert.match(contexts[0].sessionId, /^[A-Za-z0-9_-]{43}$/);
+  assert.match(contexts[1].sessionId, /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(contexts[0].sessionId, contexts[1].sessionId);
+  assert.equal(contexts[0].sessionEpoch, 1);
+  assert.equal(contexts[1].sessionEpoch, 2);
+  assert.equal(contexts[0].networkGeneration, 0);
+  await core.dispose();
 });
