@@ -29,5 +29,8 @@
   },
   "devDependencies": {
     "typescript": "7.1.2"
+  },
+  "scripts": {
+    "prepare": "node ./scripts/build.mjs"
   }
 }
