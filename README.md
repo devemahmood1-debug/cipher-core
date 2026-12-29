@@ -35,3 +35,6 @@ npm run build
 
 ## Documentation
 See `docs/IMPLEMENTATION_STATUS.md`, `docs/THREAT_MODEL.md`, `docs/CRYPTOGRAPHY.md`, `docs/ANDROID_INTEGRATION.md`, `docs/WIREGUARD_INTEGRATION.md`, and `docs/LIMITATIONS.md`.
+
+
+**Remediation branch note:** The first CI run on this branch is configured to commit the generated `bun.lock` to the branch. Once that file is present, dependency installation switches to frozen-lockfile mode. This bootstrap write is limited to the remediation branch; the workflow permission will be reduced again after the lockfile is pinned.
