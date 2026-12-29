@@ -196,16 +196,21 @@ class WireGuardBackendController private constructor(
 
     private fun snapshotInternal(): WireGuardSnapshot {
         val state = backend.getState(tunnel)
-        val statistics = backend.getStatistics(tunnel)
-        val peers = currentConfig.get()?.peers?.map { peer ->
-            val peerStats = statistics.peer(peer.publicKey)
-            WireGuardPeerSnapshot(
-                peerFingerprintSha256 = sha256Hex(peer.publicKey),
-                latestHandshakeEpochMillis = peerStats?.latestHandshakeEpochMillis() ?: 0L,
-                rxBytes = peerStats?.rxBytes() ?: 0L,
-                txBytes = peerStats?.txBytes() ?: 0L
-            )
-        } ?: emptyList()
+        val activeConfig = currentConfig.get()
+        val peers = if (state == Tunnel.State.UP && activeConfig != null) {
+            val statistics = backend.getStatistics(tunnel)
+            activeConfig.peers.map { peer ->
+                val peerStats = statistics.peer(peer.publicKey)
+                WireGuardPeerSnapshot(
+                    peerFingerprintSha256 = sha256Hex(peer.publicKey),
+                    latestHandshakeEpochMillis = peerStats?.latestHandshakeEpochMillis() ?: 0L,
+                    rxBytes = peerStats?.rxBytes() ?: 0L,
+                    txBytes = peerStats?.txBytes() ?: 0L
+                )
+            }
+        } else {
+            emptyList()
+        }
 
         return WireGuardSnapshot(
             tunnelName = tunnel.name,
