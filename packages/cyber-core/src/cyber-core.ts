@@ -167,11 +167,18 @@ export class CyberCore {
       throw new TypeError('Protocol adapter plugin must provide validateConfig and createBackendDriver.');
     }
 
-    const descriptor: ProtocolAdapterDescriptor = Object.freeze({
-      ...plugin.descriptor,
-      supportedTransports: Object.freeze([...plugin.descriptor.supportedTransports]),
-    });
-    this.adapterRegistry.registerProtocol(descriptor);
+    const protocol = plugin.descriptor.protocol;
+    this.adapterRegistry.registerProtocol(plugin.descriptor);
+    const descriptor = this.adapterRegistry.list().find(
+      (candidate): candidate is ProtocolAdapterDescriptor =>
+        candidate.kind === 'PROTOCOL' && candidate.protocol === protocol
+    );
+    if (!descriptor) {
+      throw new CoreError(
+        CoreErrorCode.INVALID_CONFIG,
+        'Protocol adapter descriptor could not be registered.'
+      );
+    }
 
     // Snapshot immutable metadata while retaining the plugin's method receiver.
     // The host application still owns/trusts the plugin implementation itself.
