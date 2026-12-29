@@ -77,3 +77,9 @@ Do not infer operational support from a protocol ID, descriptor, configuration v
 ## Disposal
 
 `dispose()` is idempotent. Concurrent calls share the same promise. It cancels reconnect attempts, disconnects the tunnel, disposes network state and resources, and clears registered diagnostic redaction secrets. Cleanup failures are returned in the disposal result where the resource manager can capture them.
+
+## Protocol plugin extension
+
+A developer can implement a `ProtocolAdapterPlugin<TConfig>` and register it with `registerProtocolAdapter()`. The contract separates configuration validation from backend-driver creation. `connectWithProtocol()` checks the declared protocol/transport/encapsulation compatibility, validates the configuration, verifies the returned backend ID matches the adapter ID, then delegates to `TunnelEngine`.
+
+The plugin runs as trusted application code in the host process; it is not sandboxed. The descriptor's status is a declaration, not attestation. Even a plugin declaring `IMPLEMENTED_AND_TESTED` cannot establish a real session by returning a JavaScript driver with `kind: 'REAL'`; `TunnelEngine` rejects that driver until the native attestation bridge exists. Simulated offline drivers remain disabled unless the application explicitly opts into test mode.
