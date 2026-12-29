@@ -23,10 +23,13 @@ The package's `prepare` step compiles its self-contained source. pnpm 12 blocks 
 ## API example
 
 ```typescript
-import { AdapterRegistry, parseIp } from 'cyber-core';
+import { CyberCore, parseIp } from 'cyber-core';
 
-const registry = new AdapterRegistry();
+const cyber = new CyberCore();
 const address = parseIp('1.1.1.1');
+// A missing native backend fails closed; no tunnel is marked connected.
+const connection = await cyber.connect();
+await cyber.dispose();
 ```
 
 The registry currently validates declared compatibility only. It never trusts a plugin's self-reported implementation status and always returns `executable: false`. Real VPN execution requires a separately verified native backend and attestation path.
