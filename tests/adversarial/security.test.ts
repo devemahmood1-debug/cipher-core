@@ -78,7 +78,7 @@ test('Adversarial: silent policy downgrade attempting to enable LAN bypass + dis
   assert.equal(sec.getPolicy().ipv6ProtectionEnabled, true);
 });
 
-test('Adversarial: stale out-of-order network lost/available replay cannot override newer network', () => {
+test('Adversarial: stale network callbacks cannot restore ACTIVE or clear fail-closed state', () => {
   const net = new NetworkStateEngine();
   net.onNetworkAvailable({
     networkId: 'net-a',
@@ -87,13 +87,14 @@ test('Adversarial: stale out-of-order network lost/available replay cannot overr
     osValidated: true,
     callbackSeq: 10,
   });
-  net.confirmBackendRevalidation('net-a', true);
-  assert.equal(net.getSnapshot().state, 'ACTIVE');
+  assert.equal(net.getSnapshot().state, 'TRANSITIONING');
+  assert.equal(net.isTrafficBlocked(), true);
 
-  // Delayed old onNetworkLost arrives with lower seq
   const staleLost = net.onNetworkLost('net-a', 5);
   assert.equal(staleLost.ok, false);
-  assert.equal(net.getSnapshot().state, 'ACTIVE');
+  assert.equal(net.getSnapshot().state, 'TRANSITIONING');
+  assert.equal(net.isTrafficBlocked(), true);
+  assert.equal('confirmBackendRevalidation' in net, false);
 });
 
 test('Adversarial: tampered signed server config fails Ed25519 verification', async () => {
