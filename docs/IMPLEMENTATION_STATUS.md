@@ -17,5 +17,5 @@
 | Android Keystore / native X25519 | `NOT IMPLEMENTED` | AES master-key contract does not establish WireGuard key handling. |
 | OS packet capture / DNS / IPv4 / IPv6 leak validation | `NOT IMPLEMENTED` | Requires compiled Android integration and physical-device packet capture. |
 | Independent security audit / penetration test | `NOT PERFORMED` | No certification or production-security claim. |
-| Dependency lockfile | `MISSING IN REPOSITORY` | CI bootstraps an ephemeral lockfile and warns; commit bun.lock for reproducible installs. |
+| Dependency lockfile | `COMMITTED` | Bun 1.5.0 lockfile committed; CI installs with `--frozen-lockfile`. |
 | CI on remediation branch | `PENDING` | Must pass audit, strict typecheck, build, offline tests, mutation tests, benchmarks, and secret scan. |
