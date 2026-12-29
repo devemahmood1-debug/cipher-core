@@ -4,7 +4,6 @@ import {
   ConnectionManager,
   CoreError,
   CoreErrorCode,
-  DEFAULT_BACKOFF_CONFIG,
   DiagnosticsEngine,
   NetworkStateEngine,
   ResourceManager,
