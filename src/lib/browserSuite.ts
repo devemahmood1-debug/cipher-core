@@ -62,28 +62,19 @@ export interface NodeEvidenceSummary {
 }
 
 /**
- * Exact measured outputs captured from the local CLI run inside this workspace:
- * - `npx tsx --test tests/unit/... tests/integration/... tests/property/... tests/fuzz/... tests/adversarial/... tests/regression/...`
- * - `npx tsx tests/mutation/mutation_check.ts` (real temp-dir source-code mutation)
- * - `npx tsx benchmarks/core.bench.ts`
+ * Node CLI metrics are intentionally marked NOT RUN for this remediation revision.
+ * GitHub Actions results are the authoritative verification source; the browser
+ * suite below reports only checks it executes in the current browser session.
  */
 export const RECORDED_NODE_EVIDENCE: NodeEvidenceSummary = {
-  nodeTestsPassed: 44,
-  nodeTestsTotal: 44,
-  mutationMode: 'REAL_SOURCE_CODE_MUTATION',
-  mutationKilled: 12,
-  mutationTotal: 12,
-  heapUsedMb: 11.38,
-  nodeVersion: 'v22.24.0',
-  benchmarks: [
-    { name: 'SecurityEngine.evaluatePacket', iterations: 10000, totalMs: 80.29, opsPerSec: 124556 },
-    { name: 'RoutingEngine.parseCidr (IPv6 BigInt)', iterations: 10000, totalMs: 97.66, opsPerSec: 102394 },
-    { name: 'RoutingEngine.buildPlan (Dual-Stack)', iterations: 5000, totalMs: 76.48, opsPerSec: 65373 },
-    { name: 'TunnelEngine 9-state gated cycle', iterations: 2000, totalMs: 96.98, opsPerSec: 20624 },
-    { name: 'redactString (secret scrubbing)', iterations: 10000, totalMs: 12.28, opsPerSec: 814252 },
-    { name: 'WebCrypto sha256Hex', iterations: 1000, totalMs: 136.67, opsPerSec: 7317 },
-    { name: 'WebCrypto Ed25519 verify', iterations: 200, totalMs: 107.46, opsPerSec: 1861 },
-  ],
+  nodeTestsPassed: 0,
+  nodeTestsTotal: 0,
+  mutationMode: 'NOT_RUN_ON_THIS_REVISION',
+  mutationKilled: 0,
+  mutationTotal: 0,
+  heapUsedMb: 0,
+  nodeVersion: 'Not executed on this revision',
+  benchmarks: [],
 };
 
 function runCheck(
@@ -199,49 +190,64 @@ export async function runLiveBrowserSuite(): Promise<LiveCheckResult[]> {
         if (bypass.ok || bypass.error.code !== CoreErrorCode.HANDSHAKE_UNVERIFIED) {
           throw new Error('Direct transition(CONNECTED) must be blocked');
         }
-        return '3/3 tunnel authenticity gates enforced';
+
+        const fakeRealEngine = new TunnelEngine();
+        const fakeReal = await fakeRealEngine.connect({
+          backendId: 'browser-forged-real',
+          kind: 'REAL',
+          prepare: async () => ({ ok: true, value: undefined }),
+          connect: async () => ({ ok: true, value: undefined }),
+          verifyHandshake: async () => ({
+            ok: true,
+            value: {
+              authenticated: true,
+              backendKind: 'REAL',
+              peerKeyFingerprint: 'FORGED-FINGERPRINT-1234',
+              verifiedAtMs: Date.now(),
+              evidenceType: 'CRYPTOGRAPHIC_NOISE_IK',
+            },
+          }),
+          teardown: async () => {},
+        });
+        if (fakeReal.ok || fakeReal.error.code !== CoreErrorCode.BACKEND_NOT_IMPLEMENTED) {
+          throw new Error('Caller-supplied REAL backend must be rejected');
+        }
+        return '4/4 tunnel authenticity gates enforced';
       }
     )
   );
 
   out.push(
     runCheck(
-      'CHK-TOKEN-DOWNGRADE',
+      'CHK-CONTROL-DOWNGRADE',
       'adversarial',
-      'حظر الرمز المزوّر ومنع خفض السياسة الأمنية بصمت',
-      'Block forged control token & silent policy downgrade',
+      'حظر استثناءات التحكم العامة ومنع خفض السياسة الأمنية بصمت',
+      'No public control-plane bypass & reject silent policy downgrade',
       () => {
         const sec = new SecurityEngine(SECURE_DEFAULT_POLICY);
         const downgrade = sec.updatePolicy({ ...SECURE_DEFAULT_POLICY, killSwitchEnabled: false });
         if (downgrade.ok || downgrade.error.code !== CoreErrorCode.POLICY_DOWNGRADE_DENIED) {
           throw new Error('Silent policy downgrade must be rejected');
         }
-        const forged = sec.evaluatePacket(
-          {
-            destinationIp: '198.51.100.7',
-            destinationPort: 443,
-            protocol: 'TCP',
-            controlToken: {
-              endpointIp: '198.51.100.7',
-              port: 443,
-              expiresAtMs: Date.now() + 60_000,
-              __cipherControlTokenId: 'forged-id',
-            },
-          },
+        if ('issueControlEndpointToken' in sec) {
+          throw new Error('Public control endpoint token minting must not exist');
+        }
+        const packet = sec.evaluatePacket(
+          { destinationIp: '198.51.100.7', protocol: 'TCP' },
           {
             tunnelState: TunnelState.DISCONNECTED,
-            tunInterfaceUp: false,
-            dnsHealthy: false,
+            tunInterfaceUp: true,
+            dnsHealthy: true,
             network: 'WIFI',
             configTampered: false,
-            ipv4RouteHealthy: false,
-            ipv6RouteHealthy: false,
+            ipv4RouteHealthy: true,
+            ipv6RouteHealthy: true,
           }
         );
-        if (forged.verdict !== 'DROP' || forged.ruleId !== 'SEC-005-CONTROL-DENIED') {
-          throw new Error('Forged control token must be dropped');
+        if (packet.verdict !== 'DROP' || packet.ruleId !== 'SEC-010-KILL-SWITCH') {
+          throw new Error('No control-plane bypass may escape Kill Switch');
         }
-        return 'Downgrade denied · forged token dropped (SEC-005)';
+        return 'Downgrade denied · no public control exemption · Kill Switch blocks';
       }
     )
   );
@@ -274,11 +280,13 @@ export async function runLiveBrowserSuite(): Promise<LiveCheckResult[]> {
         if (stale.ok || stale.error.code !== CoreErrorCode.STALE_CALLBACK) {
           throw new Error('Stale callback must fail');
         }
-        net.confirmBackendRevalidation('wifi-1', true);
-        if (net.getSnapshot().state !== 'ACTIVE') {
-          throw new Error('Revalidation should enable ACTIVE');
+        if ('confirmBackendRevalidation' in net) {
+          throw new Error('Public Boolean network attestation API must not exist');
         }
-        return 'TRANSITIONING held · stale seq rejected · revalidated';
+        if (net.getSnapshot().state === 'ACTIVE' || !net.isTrafficBlocked()) {
+          throw new Error('Network must remain blocked without native attestation');
+        }
+        return 'TRANSITIONING held · stale seq rejected · no public attestation';
       }
     )
   );
