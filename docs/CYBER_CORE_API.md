@@ -83,3 +83,21 @@ Do not infer operational support from a protocol ID, descriptor, configuration v
 A developer can implement a `ProtocolAdapterPlugin<TConfig>` and register it with `registerProtocolAdapter()`. The contract separates configuration validation from backend-driver creation. `connectWithProtocol()` checks the declared protocol/transport/encapsulation compatibility, validates the configuration, verifies the returned backend ID matches the adapter ID, then delegates to `TunnelEngine`.
 
 The plugin runs as trusted application code in the host process; it is not sandboxed. The descriptor's status is a declaration, not attestation. Even a plugin declaring `IMPLEMENTED_AND_TESTED` cannot establish a real session by returning a JavaScript driver with `kind: 'REAL'`; `TunnelEngine` rejects that driver until the native attestation bridge exists. Simulated offline drivers remain disabled unless the application explicitly opts into test mode.
+
+## Protocol adapter plugins
+
+Implement `ProtocolAdapterPlugin<TConfig>` when an application supplies a protocol-specific configuration validator and backend-driver factory:
+
+- `descriptor`: protocol ID, native transports, semantic version, and declared implementation status.
+- `validateConfig(input)`: validate untrusted configuration and return a typed `Result<TConfig>`.
+- `createBackendDriver(config, context)`: create a driver for the requested native transport/encapsulation combination.
+
+Register the plugin with `registerProtocolAdapter(plugin)`. Use `validateProtocolConfig(protocol, input)` for validation. Use `connectWithProtocol(protocol, protocolTransport, config, options)` to check compatibility, validate the configuration, check the returned backend ID, and delegate to the tunnel state machine.
+
+The status `IMPLEMENTED_AND_TESTED` is a declaration required before the driver factory is called; it is not evidence. The driver must match the plugin descriptor ID. The tunnel engine remains authoritative: a JavaScript driver claiming `kind: 'REAL'` is rejected with `BACKEND_NOT_IMPLEMENTED` until the native attestation bridge exists. A simulated offline driver is accepted only when the application explicitly enables simulation for tests.
+
+Transport and encapsulation descriptors currently provide compatibility metadata. The protocol plugin is responsible for composing the actual native transport/encapsulation implementation. No live UDP, TCP, TLS, WebSocket, or WSTunnel implementation is bundled by this contract.
+
+### Plugin trust
+
+Plugins execute inside the host application's process. They are trusted application code, not sandboxed extensions. Do not load arbitrary remote plugins or pass secrets to plugins that the application does not trust. Runtime shape checks reject malformed plugin results, but they do not sandbox plugin code or prove its implementation is secure.
