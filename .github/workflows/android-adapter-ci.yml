@@ -46,4 +46,4 @@ jobs:
       - name: Verify Android adapter build and unit tests
         working-directory: android-adapters
         run: |
-          gradle --no-daemon --stacktrace             :cyber-core-android:assembleDebug             :cyber-core-android:testDebugUnitTest
+          gradle --no-daemon --stacktrace :cyber-core-android:assembleDebug :cyber-core-android:testDebugUnitTest
