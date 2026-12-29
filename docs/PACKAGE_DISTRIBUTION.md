@@ -17,7 +17,7 @@ pnpm add "github:devemahmood1-debug/cipher-core#path:/packages/cyber-core" --all
 Pin an immutable commit for production:
 
 ```bash
-pnpm add "github:devemahmood1-debug/cipher-core#<commit-sha>&path:/packages/cyber-core"
+pnpm add "github:devemahmood1-debug/cipher-core#<commit-sha>&path:/packages/cyber-core" --allow-build="cyber-core@https://codeload.github.com/devemahmood1-debug/cipher-core/tar.gz/<commit-sha>#path:/packages/cyber-core"
 ```
 
 The package's `prepare` script compiles its own self-contained source to NodeNext ESM JavaScript and TypeScript declarations. pnpm blocks Git dependency build scripts by default, so the install command allowlists this repository's package only. Build-time dependency: TypeScript. Runtime dependencies: none. CI verifies the actual Git subdirectory install from the immutable workflow commit, plus runtime and type-level consumer use.
