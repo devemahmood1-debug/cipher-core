@@ -60,6 +60,11 @@ test('AdapterRegistry: separates protocol, transport, and encapsulation axes', (
     executable: false,
     reason: 'ENCAPSULATION_MISMATCH',
   });
+  assert.deepEqual(registry.resolve('WIREGUARD', 'UDP', 'WSTUNNEL', 'HTTP2'), {
+    compatible: false,
+    executable: false,
+    reason: 'UNKNOWN_TRANSPORT',
+  });
 });
 
 test('AdapterRegistry: rejects duplicate protocol registrations', () => {
