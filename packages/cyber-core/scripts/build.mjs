@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const distRoot = join(packageRoot, 'dist');
+const distRoot = join(packageRoot, 'dist');\nrmSync(distRoot, { recursive: true, force: true });
 
 const result = spawnSync('tsc', ['-p', 'tsconfig.json'], {
   cwd: packageRoot,
