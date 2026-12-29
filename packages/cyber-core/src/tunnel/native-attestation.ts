@@ -41,6 +41,7 @@ export interface NativeAttestationPolicy {
 const DOMAIN = new TextEncoder().encode('CYBER-NATIVE-BACKEND-ATTESTATION\0');
 const TOKEN_PATTERN = /^[A-Z][A-Z0-9_-]{0,63}$/;
 const BACKEND_ID_PATTERN = /^[a-z][a-z0-9-]{1,63}$/;
+const SESSION_ID_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
 const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/;
 const MAX_STRING_BYTES = 1024;
 const MAX_CONSUMED_NONCES = 4096;
@@ -109,7 +110,7 @@ function validateContext(context: NativeAttestationContext): void {
   if (context.outerTransport !== undefined && !TOKEN_PATTERN.test(context.outerTransport)) {
     throw new TypeError('Invalid outer transport ID.');
   }
-  if (typeof context.sessionId !== 'string' || context.sessionId.length < 8 || context.sessionId.length > 128) {
+  if (typeof context.sessionId !== 'string' || !SESSION_ID_PATTERN.test(context.sessionId)) {
     throw new TypeError('Invalid native session ID.');
   }
   if (!Number.isSafeInteger(context.sessionEpoch) || context.sessionEpoch < 0 ||
