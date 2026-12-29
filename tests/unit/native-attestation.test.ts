@@ -105,6 +105,19 @@ test('P-256 native attestation: rejects stale, future, and tampered signatures',
   assert.equal(invalidSignature.ok, false);
 });
 
+test('P-256 native attestation: rejects evidence subtype from another protocol', async () => {
+  const { verifier, context, evidence } = await fixture();
+  const mismatchedContext: NativeAttestationContext = {
+    ...context,
+    protocolId: 'OPENVPN',
+    protocolTransport: 'TCP',
+    evidenceType: 'WIREGUARD_NOISE_IK',
+  };
+  const result = await verifier.verify(evidence, mismatchedContext, 10_500);
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.error.code, CoreErrorCode.HANDSHAKE_UNVERIFIED);
+});
+
 test('P-256 native attestation: rejects a different signing key ID', async () => {
   const { verifier, context, evidence } = await fixture();
   const result = await verifier.verify(
