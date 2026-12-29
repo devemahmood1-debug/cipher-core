@@ -62,6 +62,25 @@ test('P-256 native attestation: accepts correctly signed matching evidence', asy
   assert.equal(result.ok, true);
 });
 
+test('P-256 native attestation: consumes each valid nonce exactly once', async () => {
+  const { verifier, context, evidence } = await fixture();
+  const first = await verifier.verify(evidence, context, 10_500);
+  assert.equal(first.ok, true);
+
+  const replay = await verifier.verify(evidence, context, 10_500);
+  assert.equal(replay.ok, false);
+  if (!replay.ok) assert.equal(replay.error.code, CoreErrorCode.HANDSHAKE_UNVERIFIED);
+});
+
+test('P-256 native attestation: concurrent replay permits at most one success', async () => {
+  const { verifier, context, evidence } = await fixture();
+  const results = await Promise.all([
+    verifier.verify(evidence, context, 10_500),
+    verifier.verify(evidence, context, 10_500),
+  ]);
+  assert.equal(results.filter((result) => result.ok).length, 1);
+});
+
 test('P-256 native attestation: rejects altered context and replayed challenge', async () => {
   const { verifier, context, evidence } = await fixture();
   const wrongBackend = await verifier.verify(
