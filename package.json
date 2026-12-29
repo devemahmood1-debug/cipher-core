@@ -11,7 +11,8 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "build:cyber-core": "node packages/cyber-core/scripts/build.mjs",
-    "test:cyber-core": "node packages/cyber-core/scripts/smoke-test.mjs"
+    "test:cyber-core": "node packages/cyber-core/scripts/smoke-test.mjs",
+    "test:cyber-core:git": "node packages/cyber-core/scripts/git-install-test.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
