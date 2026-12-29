@@ -98,3 +98,22 @@ Transport and encapsulation descriptors currently provide compatibility metadata
 ### Plugin trust
 
 Plugins execute inside the host application's process. They are trusted application code, not sandboxed extensions. Do not load arbitrary remote plugins or pass secrets to plugins that the application does not trust. Runtime shape checks reject malformed plugin results, but they do not sandbox plugin code or prove its implementation is secure.
+
+## Native attestation verifier utilities
+
+The package exports `createNativeAttestationNonce()`, `serializeNativeAttestationPayload()`, and `P256NativeAttestationVerifier`.
+
+Create a verifier from the Android adapter's trusted X.509 SPKI public key:
+
+```typescript
+const verifier = await P256NativeAttestationVerifier.fromSpki(publicKeySpki, {
+  maxAgeMs: 30_000,
+  maxFutureSkewMs: 2_000,
+});
+
+const result = await verifier.verify(evidence, expectedContext, Date.now());
+```
+
+The example freshness values are illustrative; the application must choose and test a protocol-appropriate policy. Signatures are 64-byte IEEE P1363 ECDSA P-256 signatures encoded as base64url. The verifier derives the key ID from SHA-256(SPKI), checks protocol/evidence compatibility, binds all session context, enforces freshness, and consumes each valid nonce once per verifier instance.
+
+This is only the TypeScript verification building block. It is not yet wired into `TunnelEngine`, and no Kotlin Android Keystore signer or native attestation provider is shipped yet. REAL backend drivers remain rejected.

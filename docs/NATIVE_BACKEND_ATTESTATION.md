@@ -120,3 +120,21 @@ A protocol plugin must never receive the native private signing key or a generic
 This is local adapter attestation, not remote attestation and not proof that the device OS is uncompromised. It does not add another encryption layer to VPN traffic. ECDSA is used only to authenticate the native adapter's evidence to the core.
 
 Until this bridge exists, `TunnelEngine` must continue rejecting REAL JavaScript drivers. No protocol may be marked production-supported solely because a plugin descriptor says `IMPLEMENTED_AND_TESTED`.
+
+## TypeScript verifier implementation status
+
+The public core now contains `P256NativeAttestationVerifier` and `createNativeAttestationNonce()` as a verification building block:
+
+- imports a P-256 public key from SPKI;
+- derives a SHA-256 key ID from the exact SPKI bytes;
+- verifies 64-byte IEEE P1363 ECDSA signatures using WebCrypto;
+- serializes a deterministic versioned binary payload with a domain separator and fixed field order;
+- binds backend/protocol/transport/encapsulation/session/network generation/nonce/peer fingerprint/evidence subtype/time;
+- enforces caller-supplied freshness policy;
+- keeps a bounded in-memory consumed-nonce cache and rejects concurrent duplicate verification.
+
+The evidence subtype is bound to the protocol: WireGuard Noise IK, OpenVPN TLS session, or Android IKEv2 profile state. Unknown protocol/evidence combinations fail closed.
+
+**Not implemented yet:** the Kotlin Android Keystore signer, DER-to-P1363 conversion, challenge issuance from `TunnelEngine`, verifier injection into the tunnel state machine, native driver integration, and physical-device verification. Therefore this verifier does not enable REAL backends by itself; the existing REAL-driver rejection remains mandatory.
+
+The TypeScript and Kotlin implementations must share the exact field encoding and signature format. Add cross-language test vectors before wiring them together.
