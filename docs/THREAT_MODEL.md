@@ -1,20 +1,24 @@
-# Threat Model — AARAG VPN CORE
+# Threat Model — CIPHER-CORE
 
-## Trust Boundaries
-1. **UI ↔ Core Engine**: UI input is untrusted. Policy, CIDR, DNS, endpoint, key, and server JSON inputs are strictly validated inside Core before state mutation.
-2. **Core ↔ Platform (Android OS)**: OS may deny VPN permission, kill background processes, drop TUN file descriptors, or reorder `NetworkCallback` events.
-3. **Core ↔ Protocol Backend**: Protocol config passes opaque `privateKeyHandleId` references only; raw private keys are rejected at the boundary.
-4. **Core ↔ Diagnostics/Exports**: Crash reports, errors, and exported logs pass through deterministic redaction filters.
+## Assets
+- Tunnel fail-closed enforcement state
+- Server signing trust roots and server configuration authenticity
+- Ephemeral control-plane socket exemptions (`ControlEndpointToken`)
+- Key handles / entropy slots (no production keys permitted in JS)
+- Redacted diagnostic logs
 
-## Identified Threats & Mitigations
-| Threat | Mitigation in Core | Verification Status |
-|---|---|---|
-| Kill Switch fail-open on TUN loss | `SEC-007-TUN-LOST` yields `DROP` | Verified offline |
-| IPv6 leak on IPv4-only profile | Auto-blackhole `::/0` + `SEC-016-IPV6-BLACKHOLE` | Verified offline (OS pending) |
-| DNS leak during outage or network switch | `SEC-012-DNS-UNHEALTHY` + `DnsEngine` fail-closed | Verified offline (pcap pending) |
-| Wi-Fi ↔ Cellular handover leak | `SEC-005-NETWORK-TRANSITION` blocks egress | Verified offline (Android pending) |
-| Secret leakage in logs/exceptions | `redactString`, `redactValue`, `DiagnosticsEngine` | Verified offline |
-| Connect/disconnect race condition | Serialized queue + `inFlightCount` + epoch cancel | Fixed & regression-tested |
-| Config tampering & prototype pollution | Integrity fingerprint check + `__proto__` rejection | Verified offline |
-| Infinite reconnect storm | Bounded `maxAttempts` + exponential backoff + jitter | Verified offline |
-| Routing loop capturing server endpoint | Loopback & `/32`/`/128` endpoint capture rejection | Verified offline |
+## Trust Boundaries & Mitigations
+| Boundary | Threat | Enforced Mitigation | Status |
+|---|---|---|---|
+| Caller / UI → `SecurityEngine` | Forged `isTunnelControlEndpoint` boolean bypassing Kill Switch | Removed boolean; requires engine-minted, endpoint+port+TTL-scoped `ControlEndpointToken` | `IMPLEMENTED AND VERIFIED` |
+| Caller / UI → `SecurityEngine` | Silent weakening of Kill Switch / IPv6 / DNS policy | `detectDowngrades()` rejects with `POLICY_DOWNGRADE_DENIED` unless audited | `IMPLEMENTED AND VERIFIED` |
+| Caller / Backend → `TunnelEngine` | Fake `CONNECTED` state without real backend or handshake | Rejects absent backend, rejects simulated backend by default, blocks direct `transition(CONNECTED)`, validates `HandshakeEvidence` | `IMPLEMENTED AND VERIFIED` |
+| OS Connectivity → Core | Out-of-order callbacks or premature `ACTIVE` restoration | `NetworkStateEngine` enforces monotonic `callbackSeq` and holds `TRANSITIONING`/`REVALIDATING` until explicit revalidation | `IMPLEMENTED AND VERIFIED` |
+| Untrusted JSON → `ServerConfigEngine` | Unsigned/tampered server config, self-asserted `VERIFIED`, nested `__proto__` | Default `requireSignature: true` with WebCrypto Ed25519 + `TrustRootStore`, forces `UNVERIFIED_OFFLINE`, recursive forbidden-key check | `IMPLEMENTED AND VERIFIED` |
+| Diagnostics / Errors | Secret leakage (PEM, Bearer, WireGuard base64 keys) or unbounded `knownSecrets` | Bounded FIFO `knownSecrets`, depth/length caps, regex scrubbing | `IMPLEMENTED AND VERIFIED` |
+| OS Kernel / Network | Real packet leaks (IPv4/IPv6/DNS) during Always-On VPN / Doze | Requires native WireGuard + Android `VpnService` + `tcpdump`/Wireshark capture | `NOT IMPLEMENTED` / `REQUIRES ANDROID DEVICE TESTING` |
+
+## Residual Risks
+- JavaScript garbage collection may retain copies of dev entropy bytes despite `fill(0)`.
+- Real Android OS routing behavior and OEM background kill policies are untested.
+- No independent external cryptographic or penetration audit has been conducted.

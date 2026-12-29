@@ -1,12 +1,6 @@
-# Privacy Model — AARAG VPN CORE
+# Privacy Model — CIPHER-CORE
 
-- **Browsing history collected**: Never
-- **Packet contents logged**: Never
-- **DNS query domains logged**: Never
-- **External telemetry / analytics / advertising SDKs**: None
-- **Local retention manifest**: Programmatically enforced via `PRIVACY_RETENTION_MANIFEST` in `/core/diagnostics/index.ts`.
-  1. `tunnelState` — in-memory only, cleared on stop.
-  2. `activePolicy` — local encrypted storage until user changes it.
-  3. `keyHandleMetadata` — handle metadata only (no private key bytes).
-  4. `redactedDiagnosticEvents` — bounded ring buffer (max 500 entries), never uploaded.
-  5. `serverConfigMetadata` — user-imported offline records only.
+- **Zero Telemetry**: No analytics SDKs, crash uploaders, advertising IDs, or external HTTP reporting exist in `core/`, `platform/`, `protocol/`, or `src/`.
+- **Zero Traffic Logging**: No DNS query logs, browsing history, packet contents, or IP destinations are stored or transmitted.
+- **Redacted Local Diagnostics**: `DiagnosticsEngine` enforces bounded memory (`maxEntries <= 5000`, `maxKnownSecrets <= 1024`) and strips PEM blocks, Bearer tokens, credentials, and standalone 44-char WireGuard keys before ring-buffer storage.
+- **Android Backup Exclusion**: `allowBackup="false"`, `fullBackupContent="false"`, and `res/xml/data_extraction_rules.xml` disable cloud backup and device-to-device transfer.

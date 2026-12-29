@@ -1,24 +1,24 @@
-# AARAG VPN CORE — Architecture
+# Architecture — CIPHER-CORE
 
-## 1. Purpose & Phase Scope
-AARAG VPN CORE is an independent, offline-first VPN core architecture designed with strict separation between Control Plane, Data Plane, Platform Runtime, and Presentation UI.
+## Layer Separation
+1. **Application Layer (`src/`)**: React workbench UI for inspection and interactive offline testing. Zero cryptographic primitives or policy enforcement logic live here.
+2. **Core Engine (`core/`)**: Pure TypeScript, zero network calls, zero Android SDK imports, zero Google AI runtime dependencies.
+   - `core/errors.ts`: Typed `CoreError` / `Result<T>` and depth/length-bounded secret redactor.
+   - `core/crypto/`: Standard WebCrypto SHA-256 + Ed25519 helpers and deterministic JSON canonicalization.
+   - `core/network/`: `NetworkStateEngine` enforcing fail-closed transitions and explicit backend revalidation.
+   - `core/tunnel/`: 9-state FSM requiring explicit backend driver and validated `HandshakeEvidence`.
+   - `core/security/`: Default-deny policy evaluator with `ControlEndpointToken` and anti-downgrade guard.
+   - `core/routing/`: Exact `BigInt` IPv4/IPv6 CIDR parser, overlap/loop detection, and stack blackholing.
+   - `core/dns/`: Fail-closed DNS validation with SHA-256 integrity digests.
+   - `core/keys/`: Honest JS dev key slots (`publicKeyBase64: null`) and fail-closed production key rejection.
+   - `core/server/`: `TrustRootStore` + Ed25519-verified config importer with recursive prototype-key blocking.
+   - `core/connection/`: Bounded exponential backoff coordinator coupled to `NetworkStateEngine`.
+   - `core/resources/`: Bounded active/history resource tracker with disposal and captured cleanup failures.
+   - `core/diagnostics/`: Bounded ring-buffer redacted logger (`schemaVersion: '2.0.0'`).
+3. **Platform Abstraction Layer (`platform/`)**: Interfaces isolating Core from Android runtime + explicit `SIMULATED_OFFLINE` test driver.
+4. **Protocol Boundary (`protocol/`)**: WireGuard schema/MTU validator and unimplemented backend contract (`BACKEND_NOT_IMPLEMENTED`).
+5. **Android Boundary (`android/`)**: Uncompiled Kotlin contracts prepared for future Android SDK integration.
 
-**Current Phase**: Local Core Architecture, Validation Contracts, and Offline Verification ONLY.
-No external servers, no real network handshakes, no cloud APIs, no paid infrastructure.
-
-## 2. Layered Architecture
-1. **Application Layer (`/src/`)**: Interactive engineering workbench for inspecting and exercising the real Core Engine modules locally. Zero cryptographic or policy enforcement logic lives in UI components.
-2. **Core Engine (`/core/`)**: Pure TypeScript modules with zero platform dependencies:
-   - `tunnel/` — Formal 8-state Finite State Machine (`DISCONNECTED`, `INITIALIZING`, `CONNECTING`, `CONNECTED`, `DEGRADED`, `RECONNECTING`, `STOPPING`, `FAILED`).
-   - `security/` — Fail-closed Kill Switch policy evaluator (`SEC-001` through `SEC-018`).
-   - `routing/` — Exact BigInt IPv4/IPv6 CIDR parser, overlap/conflict/loop detector, Full Tunnel default, Split Tunneling.
-   - `dns/` — Resolver validation, tamper detection, strict fail-closed query handling.
-   - `keys/` — Opaque key handle lifecycle, CSPRNG generation boundary, rotation, revocation, zeroization.
-   - `connection/` — Bounded exponential backoff with jitter, network switch handling, sleep/resume.
-   - `server/` — Offline schema validation, integrity fingerprinting, duplicate detection.
-   - `policy/` — Secure-by-default immutable policy model.
-   - `resources/` — Tracked LIFO resource cleanup and leak assertion engine.
-   - `diagnostics/` — Bounded local ring-buffer logger with mandatory secret scrubbing.
-3. **Platform Abstraction Layer (`/platform/`)**: Contracts for TUN, Network callbacks, SecureStorage, and Foreground Service, plus `OfflinePlatformAdapter`.
-4. **Protocol Layer (`/protocol/`)**: `WireGuardProtocolAdapter` contract boundary (validation, MTU framing overhead, opaque private key handle enforcement). Zero custom crypto.
-5. **Android Boundary (`/android/`)**: Least-privilege Kotlin architectural contracts (`AaragVpnService.kt`, `KeystoreManager.kt`, `NetworkTransitionMonitor.kt`, `AndroidManifest.xml`). Pending Android SDK compilation and physical device testing.
+## Control Plane vs Data Plane
+- **Control Plane** (lifecycle, policy, server trust, key handles, diagnostics) is strictly isolated inside `core/`.
+- **Data Plane** (actual packet encryption, UDP transport, kernel TUN forwarding) is **NOT IMPLEMENTED** in this offline workspace.

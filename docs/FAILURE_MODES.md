@@ -1,17 +1,16 @@
-# Data Flow, Test Strategy, Failure Modes & Roadmap
+# Failure Modes — CIPHER-CORE
 
-## Data Flow (`DATA_FLOW.md` summary)
-User Input → UI Layer → Strict Core Validators → Immutable Policy / Plan → `TunnelEngine` FSM → `SecurityEngine` Evaluator → Platform Adapter Boundary → Protocol Backend Contract.
-
-## Failure Modes
-- **Component crash during CONNECTING**: Resources released LIFO, FSM transitions to `FAILED`, fail-closed blocks egress.
-- **Disconnect during queued CONNECT**: `lastDisconnectEpoch` cancels queued connect deterministically; final state `DISCONNECTED`, zero leaked handles.
-- **DNS unreachable / corrupt response**: Query dropped fail-closed; cache flushed on corruption/tamper/network switch.
-- **Keystore write failure**: Key generation aborts cleanly without mutating active key handle.
-- **Retry exhaustion**: Stops after `maxAttempts`, enters `FAILED` state; zero infinite loops.
-
-## Honest Roadmap
-- Phase 0–3: Core Engine, Contracts, Threat Model, Offline Verification (Complete offline).
-- Phase 4: Android Gradle compilation, WireGuard Go/Rust backend integration, Keystore StrongBox testing (Pending Android SDK & device).
-- Phase 5: Controlled lab packet-capture (`tcpdump` / Wireshark) leak verification across Wi-Fi/Cellular/IPv6/Doze (Pending physical lab).
-- Phase 6: External cryptographic/security audit prior to any live production deployment (Not started).
+| Failure Mode | Trigger | Fail-Closed Response |
+|---|---|---|
+| Missing backend driver | `tunnel.connect()` with no driver | Rejects with `BACKEND_NOT_IMPLEMENTED`; stays `DISCONNECTED` |
+| Unauthorized simulation | `SIMULATED_OFFLINE` driver without opt-in | Rejects with `SIMULATION_REJECTED`; stays `DISCONNECTED` |
+| Deceptive handshake evidence | Simulated driver claims `CRYPTOGRAPHIC_NOISE_IK` | Rejects with `HANDSHAKE_UNVERIFIED`; releases handles |
+| Timeout during connect stage | Stage exceeds `connectTimeoutMs` | Propagates `AbortController.abort()`, cleans up LIFO, enters `FAILED` |
+| Forged/expired/mismatched control token | Bad token on control-plane packet | `DROP` (`SEC-005-CONTROL-DENIED`) |
+| Silent policy downgrade | `updatePolicy()` weakens active guard | Rejects with `POLICY_DOWNGRADE_DENIED`; preserves prior policy |
+| Stale network callback | Out-of-order `callbackSeq` | Rejects with `STALE_CALLBACK`; state unchanged |
+| Network handover before revalidation | Wi-Fi ↔ Cellular switch | Holds `TRANSITIONING`/`REVALIDATING`; `DROP` (`SEC-007-NETWORK-TRANSITION`) |
+| Missing trust root / unsigned / revoked server config | `importJson()` default `requireSignature: true` | Rejects with `TRUST_ROOT_MISSING` / `SIGNATURE_REQUIRED` / `KEY_REVOKED` / `SIGNATURE_INVALID` |
+| Post-disposal resource allocation | `acquire()` after `dispose()` | Throws `RESOURCE_DISPOSED` |
+| Resource cleanup exception | Throwing teardown callback | Captured (redacted) in `recentFailures`; count incremented |
+| Retry exhaustion | Backoff hits `maxAttempts` | Enters `FAILED` (`RETRY_EXHAUSTED`); Kill Switch remains active |

@@ -1,8 +1,9 @@
 /**
- * AARAG VPN CORE — Diagnostics, Redacted Logging & Privacy Manifest
+ * CIPHER-CORE — Diagnostics, Redacted Logging & Privacy Manifest
  *
  * Strictly zero external telemetry, zero packet payload logging, zero
- * browsing history, zero DNS query logging, and automatic secret scrubbing.
+ * browsing history, zero DNS query logging, bounded collections, and
+ * defense-in-depth secret scrubbing.
  */
 
 import { redactString, redactValue } from '../errors';
@@ -37,28 +38,28 @@ export const PRIVACY_RETENTION_MANIFEST: readonly RetentionItem[] = Object.freez
   {
     field: 'activePolicy',
     category: 'configuration',
-    purpose: 'Enforce Kill Switch, Full Tunnel, DNS routing, and IPv6 protection.',
-    retention: 'Local encrypted storage until changed by user.',
+    purpose: 'Enforce Kill Switch, Full Tunnel, DNS routing, and IPv6 policy rules.',
+    retention: 'Local encrypted storage until changed by user (pending Android integration).',
     transmittedExternally: false,
   },
   {
     field: 'keyHandleMetadata',
     category: 'cryptographic_handle',
-    purpose: 'Track key version, rotation timestamp, and revocation state without exposing private key material.',
-    retention: 'Local Android Keystore / encrypted storage until rotated or revoked.',
+    purpose: 'Track key version, algorithm, purpose, rotation timestamp, and revocation state without exposing private key material.',
+    retention: 'Local keystore/storage metadata until rotated or revoked.',
     transmittedExternally: false,
   },
   {
     field: 'redactedDiagnosticEvents',
     category: 'diagnostics',
-    purpose: 'Local troubleshooting ring buffer with mandatory secret and PII redaction.',
+    purpose: 'Local troubleshooting ring buffer with secret scrubbing.',
     retention: 'Bounded ring buffer in memory (max 500 entries); never uploaded.',
     transmittedExternally: false,
   },
   {
     field: 'serverConfigMetadata',
     category: 'configuration',
-    purpose: 'Validate server schema, endpoint syntax, MTU, and public key fingerprint.',
+    purpose: 'Validate server schema, endpoint syntax, MTU, public key format, and signature status.',
     retention: 'Local user-imported configuration store only.',
     transmittedExternally: false,
   },
@@ -66,33 +67,50 @@ export const PRIVACY_RETENTION_MANIFEST: readonly RetentionItem[] = Object.freez
 
 export interface DiagnosticsOptions {
   readonly maxEntries?: number;
+  readonly maxKnownSecrets?: number;
   readonly clock?: () => number;
 }
 
 export class DiagnosticsEngine {
   private readonly entries: LogEntry[] = [];
   private readonly maxEntries: number;
+  private readonly maxKnownSecrets: number;
   private readonly clock: () => number;
-  private readonly knownSecrets = new Set<string>();
+  private readonly knownSecrets: string[] = [];
   private nextId = 1;
 
   constructor(options?: DiagnosticsOptions) {
     this.maxEntries = Math.max(10, Math.min(options?.maxEntries ?? 500, 5000));
+    this.maxKnownSecrets = Math.max(16, Math.min(options?.maxKnownSecrets ?? 128, 1024));
     this.clock = options?.clock ?? (() => Date.now());
   }
 
   /**
-   * Registers an ephemeral secret value so any accidental occurrence in logs
-   * or diagnostics is deterministically scrubbed before storage.
+   * Registers an ephemeral secret value in a BOUNDED FIFO buffer so accidental
+   * occurrences in logs/diagnostics are scrubbed without unbounded memory growth.
+   * Note: Prefer never passing raw secret strings into JS memory at all.
    */
   public registerSecretForRedaction(secret: string): void {
-    if (secret && secret.length >= 8) {
-      this.knownSecrets.add(secret);
+    if (!secret || secret.length < 8) return;
+    const existingIdx = this.knownSecrets.indexOf(secret);
+    if (existingIdx !== -1) {
+      this.knownSecrets.splice(existingIdx, 1);
+    }
+    this.knownSecrets.push(secret);
+    while (this.knownSecrets.length > this.maxKnownSecrets) {
+      this.knownSecrets.shift();
     }
   }
 
   public unregisterSecret(secret: string): void {
-    this.knownSecrets.delete(secret);
+    const idx = this.knownSecrets.indexOf(secret);
+    if (idx !== -1) {
+      this.knownSecrets.splice(idx, 1);
+    }
+  }
+
+  public clearRegisteredSecrets(): void {
+    this.knownSecrets.length = 0;
   }
 
   public log(
@@ -133,7 +151,7 @@ export class DiagnosticsEngine {
   public getRedactedExport(): string {
     return JSON.stringify(
       {
-        schemaVersion: '1.0.0',
+        schemaVersion: '2.0.0',
         telemetryEnabled: false,
         browsingHistoryCollected: false,
         dnsQueriesLogged: false,

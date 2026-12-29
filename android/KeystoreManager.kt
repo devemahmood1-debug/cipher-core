@@ -6,11 +6,13 @@ import java.security.KeyStore
 import javax.crypto.KeyGenerator
 
 /**
- * AARAG VPN CORE — Android Keystore Boundary (Contract Only)
+ * CIPHER-CORE (AARAG lineage) — Android Keystore Boundary (Contract Only)
  *
- * Isolates master encryption keys inside hardware-backed Android Keystore
- * (StrongBox when available). Never logs or exports plaintext key bytes.
- * Pending Android SDK compilation and physical device verification.
+ * IMPLEMENTATION STATUS: NOT COMPILED / NOT VERIFIED ON ANDROID SDK OR DEVICE.
+ * StrongBox hardware backing is NOT requested or verified here (setIsStrongBoxBacked
+ * must be checked dynamically on physical API 28+ devices during Android integration).
+ * setUserAuthenticationRequired(false) is intentionally documented for Always-On
+ * background VPN restart prior to user unlock; trade-off requires security review.
  */
 class KeystoreManager {
     private val keyStore: KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }

@@ -1,28 +1,55 @@
-name: AARAG VPN CORE Offline CI
+name: CIPHER-CORE Offline Security CI
 
 on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   verify-core:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci
-      - name: TypeScript typecheck
+
+      - name: Setup Bun (matches repository bun.lock)
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies strictly from frozen bun.lock
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Dependency vulnerability audit
+        run: bun audit
+
+      - name: Strict TypeScript typecheck
         run: npm run lint
-      - name: Build workbench
+
+      - name: Build workbench bundle
         run: npm run build
+
       - name: Run full offline test pyramid
         run: |
-          npx tsx --test tests/unit/core.test.ts tests/integration/lifecycle.test.ts tests/property/invariants.test.ts tests/fuzz/parsers.test.ts tests/adversarial/security.test.ts tests/regression/regressions.test.ts
-      - name: Run mutation invariant verification
+          npx tsx --test \
+            tests/unit/core.test.ts \
+            tests/integration/lifecycle.test.ts \
+            tests/property/invariants.test.ts \
+            tests/fuzz/parsers.test.ts \
+            tests/adversarial/security.test.ts \
+            tests/regression/regressions.test.ts
+
+      - name: Run real source-code mutation testing
         run: npx tsx tests/mutation/mutation_check.ts
-      - name: Run offline core benchmarks
+
+      - name: Run reproducible offline core benchmarks
         run: npx tsx benchmarks/core.bench.ts
-      - name: Basic secret pattern scan
-        run: "! grep -rnE 'BEGIN (RSA|OPENSSH|EC|PRIVATE) KEY' core/ platform/ protocol/ src/ docs/"
+
+      - name: Secret pattern scan
+        run: |
+          ! grep -rnE 'BEGIN (RSA|OPENSSH|EC|PGP|PRIVATE) KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}' core/ platform/ protocol/ src/ android/ docs/

@@ -33,101 +33,100 @@ export function OverviewView({
       view: 'overview' as ViewId,
     },
     {
-      title: isAr ? 'نواة المحركات المستقلة' : 'Core Engine',
+      title: isAr ? 'نواة المحركات المحصّنة' : 'Hardened Core Engine',
       path: 'core/',
       desc: isAr
-        ? 'Tunnel FSM · Security · Routing · DNS · Keys · Connection · Server · Diagnostics.'
-        : 'Tunnel FSM · Security · Routing · DNS · Keys · Connection · Server · Diagnostics.',
+        ? '9-State FSM · Control Tokens · NetworkStateEngine · Ed25519 TrustRoot · SHA-256 · ResourceManager.'
+        : '9-State FSM · Control Tokens · NetworkStateEngine · Ed25519 TrustRoot · SHA-256 · ResourceManager.',
       view: 'tunnel' as ViewId,
     },
     {
       title: isAr ? 'تجريد المنصة' : 'Platform Abstraction',
       path: 'platform/',
       desc: isAr
-        ? 'عقود TUN وNetwork وSecureStorage مع محوّل اختبار محلي معزول.'
-        : 'TUN, Network, SecureStorage interfaces + OfflinePlatformAdapter.',
+        ? 'عقود TUN/Network/Storage ومحاكي SIMULATED_OFFLINE صريح للاختبارات فقط.'
+        : 'TUN/Network/Storage contracts + explicit SIMULATED_OFFLINE test driver.',
       view: 'security' as ViewId,
     },
     {
-      title: isAr ? 'حدود البروتوكول' : 'Protocol Boundary',
+      title: isAr ? 'حدود WireGuard' : 'WireGuard Boundary',
       path: 'protocol/',
       desc: isAr
-        ? 'عقد WireGuard وتحقق Peer/MTU دون إعادة تنفيذ التشفير.'
-        : 'WireGuard backend contract & MTU framing validation.',
+        ? 'تحقق Offline للمخطط وMTU، ويرجع BACKEND_NOT_IMPLEMENTED صراحة عند التشغيل.'
+        : 'Offline schema & MTU validation; returns BACKEND_NOT_IMPLEMENTED on live calls.',
       view: 'keys' as ViewId,
     },
     {
       title: isAr ? 'حدود Android Kotlin' : 'Android Boundary',
       path: 'android/',
       desc: isAr
-        ? 'AaragVpnService وKeystoreManager وNetworkTransitionMonitor (غير مجمّعة بـ SDK بعد).'
-        : 'AaragVpnService, KeystoreManager, NetworkTransitionMonitor (pending SDK build).',
+        ? 'مخططات VpnService وNetworkTransitionMonitor محصّنة (غير مجمّعة بـ SDK).'
+        : 'Hardened VpnService & NetworkTransitionMonitor contracts (not SDK-compiled).',
       view: 'verification' as ViewId,
     },
   ];
 
   const phases = [
     {
-      phase: isAr ? 'المرحلة 0–1: الهيكل وFSM' : 'Phase 0–1: Foundation & FSM',
+      phase: isAr ? 'منطق النواة والسياسات' : 'Core Logic & Policy Gates',
       status: 'done',
-      label: isAr ? 'مكتمل محلياً' : 'Verified Offline',
+      label: 'IMPLEMENTED AND VERIFIED',
       note: isAr
-        ? 'بنية مستقلة · Threat Model · 64/64 انتقال حالة مختبر.'
-        : 'Repo layout · Threat Model · 64/64 transitions verified.',
+        ? '9 حالات FSM، منع التجاوز دون Backend، رموز التحكم، منع خفض السياسة.'
+        : '9-state FSM, backend/handshake gates, scoped tokens, anti-downgrade.',
     },
     {
-      phase: isAr ? 'المرحلة 2–3: الأمان والشبكة' : 'Phase 2–3: Security & Network',
+      phase: isAr ? 'اختبارات الطفرات الحقيقية' : 'Real Source-Code Mutation',
       status: 'done',
-      label: isAr ? 'مكتمل محلياً' : 'Verified Offline',
+      label: `${RECORDED_NODE_EVIDENCE.mutationKilled}/${RECORDED_NODE_EVIDENCE.mutationTotal} KILLED`,
       note: isAr
-        ? 'Kill Switch fail-closed · BigInt CIDR · DNS · عزل المفاتيح.'
-        : 'Fail-closed Kill Switch · BigInt CIDR · DNS · Key isolation.',
+        ? 'نسخ معزول لملفات core/ وتعديل الشيفرة الفعلية وتشغيل tsx --test لكل طفرة.'
+        : 'Isolated temp-dir source mutation with real tsx --test exit verification.',
     },
     {
-      phase: isAr ? 'المرحلة 5: الاختبارات العدائية' : 'Phase 5: Adversarial Suite',
+      phase: isAr ? 'بنية التوقيع والمفاتيح' : 'Ed25519 & Key Boundaries',
       status: 'done',
-      label: isAr ? '30/30 نجاح · 6/6 طفرات' : '30/30 passed · 6/6 mutants',
+      label: 'VERIFIED OFFLINE',
       note: isAr
-        ? 'تم اكتشاف وإصلاح سباق connect/disconnect وثغرة تعبير regex لتنقيح المفاتيح.'
-        : 'Caught & fixed connect/disconnect race and base64 redaction regex bug.',
+        ? 'استبدال FNV-1a بـ SHA-256 + Ed25519 WebCrypto ومنع توليد مفاتيح عامة وهمية.'
+        : 'FNV-1a replaced with SHA-256 + Ed25519 WebCrypto; no fake random public keys.',
     },
     {
-      phase: isAr ? 'المرحلة 4: بناء Android الفعلي' : 'Phase 4: Android SDK Build',
+      phase: isAr ? 'دمج Android و WireGuard الفعلي' : 'Native WireGuard & Android',
       status: 'pending',
-      label: isAr ? 'بانتظار بيئة Android' : 'Pending Android SDK',
+      label: 'NOT IMPLEMENTED',
       note: isAr
-        ? 'مخططات Kotlin جاهزة، لم تُجمَّع بـ Gradle ولم تُختبر على جهاز فعلي.'
-        : 'Kotlin contracts ready; not Gradle-compiled or device-tested.',
+        ? 'لا يوجد مشروع Gradle أو نواة WireGuard أصلية أو اختبار جهاز فعلي.'
+        : 'No Gradle project, native WireGuard binary, or physical device testing.',
     },
     {
-      phase: isAr ? 'المرحلة 6: تدقيق شبكة وحزم حقيقية' : 'Phase 6: Real Lab & Audit',
+      phase: isAr ? 'التدقيق الأمني المستقل' : 'Independent Security Review',
       status: 'not_started',
-      label: isAr ? 'لم يبدأ' : 'Not Started',
+      label: 'REQUIRES REVIEW',
       note: isAr
-        ? 'التقاط حزم tcpdump/Wireshark ودمج WireGuard الأصلي وتدقيق خارجي.'
-        : 'tcpdump/Wireshark leak testing, native WireGuard backend, external audit.',
+        ? 'يلزم تدقيق خارجي والتقاط حزم فعلي قبل أي استخدام إنتاجي.'
+        : 'Requires external audit and real packet capture before production claims.',
     },
   ];
 
   return (
     <div className="space-y-8">
-      {/* Intro Heading */}
       <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 pb-6 border-b border-slate-200">
         <div className="max-w-3xl space-y-2">
           <p className="text-xs font-medium text-slate-500">
             {isAr
-              ? 'المرحلة الحالية: معمارية واختبارات محلية فقط · بدون خوادم أو اتصالات خارجية'
-              : 'Current phase: offline architecture & local verification · zero external connections'}
+              ? 'الحالة: نواة معزولة محلياً (Offline-First) · ليست تطبيق VPN إنتاجياً بعد'
+              : 'Status: isolated offline-first core · NOT a production VPN application'}
           </p>
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 text-balance">
             {isAr
-              ? 'نواة AARAG VPN المستقلة بمعايير Fail-Closed'
-              : 'Independent AARAG VPN Core with Fail-Closed Guarantees'}
+              ? 'CIPHER-CORE — معالجة أمنية ومعمارية Fail-Closed'
+              : 'CIPHER-CORE — Security Hardened Fail-Closed Core'}
           </h1>
           <p className="text-sm leading-relaxed text-slate-600 max-w-2xl">
             {isAr
-              ? 'منصة هندسية تشغّل محركات النواة الفعلية مباشرة في المتصفح وتوثق نتائج الاختبارات المحلية المقاسة، مع فصل صريح بين ما تم التحقق منه محلياً وما ينتظر بيئة Android الحقيقية.'
-              : 'An engineering workbench executing the real core engine modules directly alongside measured local Node.js test, mutation, and benchmark evidence—explicitly separating offline proofs from pending Android device verification.'}
+              ? 'منصة هندسية تشغّل وحدات النواة المحصّنة مباشرة وتعرض أدلة Node.js وطفرات الشيفرة الحقيقية، مع تصنيف صريح لما تم التحقق منه محلياً وما هو غير منفّذ.'
+              : 'Workbench running the hardened core modules directly alongside measured Node.js tests, real source-code mutation results, and explicit NOT IMPLEMENTED boundaries.'}
           </p>
         </div>
         <div className="flex items-center gap-3 shrink-0">
@@ -136,15 +135,14 @@ export function OverviewView({
             onClick={() => onNavigate('tunnel')}
             className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            {isAr ? 'اختبر محرك الأنفاق' : 'Open Tunnel Lab'}
+            {isAr ? 'مختبر الأنفاق (9 حالات)' : 'Open 9-State Lab'}
           </button>
         </div>
       </section>
 
-      {/* Honest KPI Row */}
       <section className="grid grid-cols-2 lg:grid-cols-4 border border-slate-200 rounded-xl bg-white divide-y lg:divide-y-0 lg:divide-x rtl:lg:divide-x-reverse divide-slate-200 overflow-hidden">
         <div className="p-5">
-          <p className="text-xs text-slate-500">{isAr ? 'حالة محرك الأنفاق الحية' : 'Live Tunnel FSM State'}</p>
+          <p className="text-xs text-slate-500">{isAr ? 'حالة محرك الأنفاق' : 'Tunnel FSM State'}</p>
           <p className="mt-2 font-mono text-lg font-semibold text-slate-900 tabular-nums text-start">
             <bdi dir="ltr">{tunnelState}</bdi>
           </p>
@@ -158,16 +156,16 @@ export function OverviewView({
             <bdi dir="ltr">{RECORDED_NODE_EVIDENCE.nodeTestsPassed}/{RECORDED_NODE_EVIDENCE.nodeTestsTotal}</bdi>
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            {isAr ? 'وحدة · تكامل · خصائص · Fuzz · عدائية · تراجع' : 'Unit · integration · property · fuzz · adversarial'}
+            {isAr ? 'وحدة · تكامل · خصائص · Fuzz · عدائية' : 'Unit · integration · property · fuzz · adversarial'}
           </p>
         </div>
         <div className="p-5">
-          <p className="text-xs text-slate-500">{isAr ? 'فحص الطفرات الأمنية' : 'Mutation Invariant Check'}</p>
+          <p className="text-xs text-slate-500">{isAr ? 'طفرات الشيفرة الحقيقية' : 'Source-Code Mutations'}</p>
           <p className="mt-2 font-mono text-lg font-semibold text-slate-900 tabular-nums text-start">
             <bdi dir="ltr">{RECORDED_NODE_EVIDENCE.mutationKilled}/{RECORDED_NODE_EVIDENCE.mutationTotal} (100%)</bdi>
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            {isAr ? 'طفرات الحماية الحرجة مكتشفة' : 'Critical security mutants killed'}
+            {isAr ? 'تعديل فعلي داخل مجلد معزول' : 'Mutated source files in temp dir'}
           </p>
         </div>
         <div className="p-5">
@@ -181,18 +179,17 @@ export function OverviewView({
             className="mt-1 text-xs font-medium text-[#1E40AF] hover:underline cursor-pointer"
           >
             {livePassed === null
-              ? isAr ? 'اضغط لتشغيله الآن' : 'Click to run live'
+              ? isAr ? 'اضغط للتشغيل الآن' : 'Click to run live'
               : isAr ? 'إعادة التشغيل' : 'Re-run suite'}
           </button>
         </div>
       </section>
 
-      {/* Architecture Layers & Phase Status */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <section className="xl:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-900">
-              {isAr ? 'الطبقات المعمارية للمستودع' : 'Layered Repository Architecture'}
+              {isAr ? 'الطبقات المعمارية' : 'Layered Architecture'}
             </h2>
             <span className="text-xs text-slate-500 font-mono" dir="ltr">
               Control ≠ Data Plane
@@ -228,7 +225,7 @@ export function OverviewView({
         <section className="xl:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200">
             <h2 className="text-sm font-semibold text-slate-900">
-              {isAr ? 'مراحل التنفيذ وحالة التحقق الصريحة' : 'Phase Progress & Honest Verification'}
+              {isAr ? 'مصفوفة الحالة الصريحة' : 'Honest Implementation Matrix'}
             </h2>
           </div>
           <div className="divide-y divide-slate-200">
@@ -237,13 +234,14 @@ export function OverviewView({
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-sm font-medium text-slate-900">{p.phase}</span>
                   <span
-                    className={`inline-flex items-center gap-1 text-xs font-medium whitespace-nowrap shrink-0 ${
+                    className={`inline-flex items-center gap-1 text-[11px] font-mono font-medium whitespace-nowrap shrink-0 ${
                       p.status === 'done'
                         ? 'text-emerald-700'
                         : p.status === 'pending'
                           ? 'text-amber-700'
                           : 'text-slate-500'
                     }`}
+                    dir="ltr"
                   >
                     {p.status === 'done' && <CheckCircle2 className="w-3.5 h-3.5" />}
                     {p.status === 'pending' && <Clock className="w-3.5 h-3.5" />}
@@ -258,15 +256,14 @@ export function OverviewView({
         </section>
       </div>
 
-      {/* Measured Benchmarks & Privacy Retention Manifest */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <section className="xl:col-span-6 bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-900">
-              {isAr ? 'قياسات الأداء المقاسة محلياً' : 'Measured Offline Benchmarks'}
+              {isAr ? 'قياسات الأداء في الذاكرة (Offline Only)' : 'In-Memory Offline Benchmarks'}
             </h2>
             <span className="text-xs font-mono text-slate-500 tabular-nums" dir="ltr">
-              Heap {RECORDED_NODE_EVIDENCE.heapUsedMb} MB
+              {RECORDED_NODE_EVIDENCE.nodeVersion} · {RECORDED_NODE_EVIDENCE.heapUsedMb} MB
             </span>
           </div>
           <div className="overflow-x-auto">

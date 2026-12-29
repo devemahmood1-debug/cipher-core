@@ -1,18 +1,22 @@
 /**
- * AARAG VPN CORE — Protocol Layer (WireGuard Integration Boundary)
+ * CIPHER-CORE — Protocol Layer (WireGuard Integration Boundary)
  *
- * Strictly a contract and validator boundary:
+ * Strictly a configuration validator and unimplemented native backend contract:
  * - Does NOT reimplement WireGuard cryptography (Noise_IKpsk2 / ChaCha20-Poly1305 / Curve25519).
- * - Does NOT initiate external network connections or real handshakes in this phase.
- * - Enables swapping or upgrading the underlying WireGuard backend without rewriting Core.
+ * - Does NOT initiate external network connections or fake established sessions.
+ * - Any attempt to execute live tunnel lifecycle operations returns
+ *   CoreErrorCode.BACKEND_NOT_IMPLEMENTED until a real native WireGuard
+ *   library is integrated and verified outside this offline phase.
  */
 
 import { CoreError, CoreErrorCode, Result, err, ok } from '../core/errors';
 import { validatePublicKey } from '../core/keys';
 import { parseCidr, parseIp } from '../core/routing';
 import { parseEndpoint } from '../core/server';
+import { HandshakeEvidence, TunnelBackendDriver } from '../core/tunnel';
 
 export type HandshakeState =
+  | 'UNIMPLEMENTED'
   | 'IDLE'
   | 'AWAITING_INITIATION'
   | 'RESPONSE_PENDING'
@@ -41,10 +45,10 @@ export interface HandshakeSnapshot {
   readonly lastHandshakeMs: number | null;
   readonly rxBytes: number;
   readonly txBytes: number;
+  readonly implementationStatus: 'NOT_IMPLEMENTED';
 }
 
-export interface TunnelBackendContract {
-  readonly backendId: string;
+export interface TunnelBackendContract extends TunnelBackendDriver {
   readonly protocol: 'WIREGUARD';
   validateConfig(config: WireGuardInterfaceConfig): Result<WireGuardInterfaceConfig>;
   prepareSession(config: WireGuardInterfaceConfig): Promise<Result<{ sessionId: string }>>;
@@ -58,12 +62,18 @@ export interface PacketMeta {
   readonly ipFamily: 4 | 6;
 }
 
-export function validatePacketMtu(meta: PacketMeta): Result<{ requiresFragmentation: boolean; effectivePayloadBytes: number }> {
+export function validatePacketMtu(
+  meta: PacketMeta
+): Result<{ requiresFragmentation: boolean; effectivePayloadBytes: number }> {
   if (!Number.isInteger(meta.mtu) || meta.mtu < 1280 || meta.mtu > 1500) {
-    return err(new CoreError(CoreErrorCode.INVALID_MTU, `MTU ${meta.mtu} out of safe bounds (1280..1500).`));
+    return err(
+      new CoreError(CoreErrorCode.INVALID_MTU, `MTU ${meta.mtu} out of safe bounds (1280..1500).`)
+    );
   }
   if (!Number.isInteger(meta.sizeBytes) || meta.sizeBytes <= 0 || meta.sizeBytes > 65535) {
-    return err(new CoreError(CoreErrorCode.INVALID_PROTOCOL, `Invalid packet size: ${meta.sizeBytes}.`));
+    return err(
+      new CoreError(CoreErrorCode.INVALID_PROTOCOL, `Invalid packet size: ${meta.sizeBytes}.`)
+    );
   }
   // WireGuard IPv4 outer overhead: 20 (IPv4) + 8 (UDP) + 32 (WG transport + tag) = 60 bytes;
   // IPv6 outer overhead: 40 + 8 + 32 = 80 bytes.
@@ -75,15 +85,21 @@ export function validatePacketMtu(meta: PacketMeta): Result<{ requiresFragmentat
   });
 }
 
+/**
+ * Unimplemented native WireGuard backend boundary.
+ * Validates configs strictly offline, and FAILS CLOSED with
+ * BACKEND_NOT_IMPLEMENTED on all tunnel/session execution calls.
+ */
 export class WireGuardProtocolAdapter implements TunnelBackendContract {
-  public readonly backendId = 'wg-offline-contract-v1';
+  public readonly backendId = 'wg-native-boundary-not-implemented';
+  public readonly kind = 'REAL' as const;
   public readonly protocol = 'WIREGUARD' as const;
-  private readonly sessions = new Map<string, HandshakeSnapshot>();
-  private sessionSeq = 1;
 
   public validateConfig(config: WireGuardInterfaceConfig): Result<WireGuardInterfaceConfig> {
     if (!config || typeof config !== 'object') {
-      return err(new CoreError(CoreErrorCode.INVALID_PROTOCOL, 'WireGuard config must be an object.'));
+      return err(
+        new CoreError(CoreErrorCode.INVALID_PROTOCOL, 'WireGuard config must be an object.')
+      );
     }
 
     if (
@@ -110,7 +126,10 @@ export class WireGuardProtocolAdapter implements TunnelBackendContract {
 
     if (!Array.isArray(config.addresses) || config.addresses.length === 0) {
       return err(
-        new CoreError(CoreErrorCode.INVALID_CIDR, 'Interface must define at least one tunnel address CIDR.')
+        new CoreError(
+          CoreErrorCode.INVALID_CIDR,
+          'Interface must define at least one tunnel address CIDR.'
+        )
       );
     }
     for (const addr of config.addresses) {
@@ -119,24 +138,33 @@ export class WireGuardProtocolAdapter implements TunnelBackendContract {
     }
 
     if (!Array.isArray(config.dnsServers) || config.dnsServers.length === 0) {
-      return err(new CoreError(CoreErrorCode.INVALID_DNS, 'At least one DNS server IP is required.'));
+      return err(
+        new CoreError(CoreErrorCode.INVALID_DNS, 'At least one DNS server IP is required.')
+      );
     }
     for (const dns of config.dnsServers) {
       const parsed = parseIp(dns);
       if (!parsed.ok) {
-        return err(new CoreError(CoreErrorCode.INVALID_DNS, `Invalid WireGuard DNS IP: "${dns}".`));
+        return err(
+          new CoreError(CoreErrorCode.INVALID_DNS, `Invalid WireGuard DNS IP: "${dns}".`)
+        );
       }
     }
 
     if (!Number.isInteger(config.mtu) || config.mtu < 1280 || config.mtu > 1500) {
       return err(
-        new CoreError(CoreErrorCode.INVALID_MTU, `WireGuard MTU must be 1280..1500, got ${config.mtu}.`)
+        new CoreError(
+          CoreErrorCode.INVALID_MTU,
+          `WireGuard MTU must be 1280..1500, got ${config.mtu}.`
+        )
       );
     }
 
     const peer = config.peer;
     if (!peer || typeof peer !== 'object') {
-      return err(new CoreError(CoreErrorCode.INVALID_PROTOCOL, 'WireGuard peer config is missing.'));
+      return err(
+        new CoreError(CoreErrorCode.INVALID_PROTOCOL, 'WireGuard peer config is missing.')
+      );
     }
 
     const pk = validatePublicKey(peer.publicKey);
@@ -146,9 +174,7 @@ export class WireGuardProtocolAdapter implements TunnelBackendContract {
     if (!ep.ok) return ep;
 
     if (!Array.isArray(peer.allowedIps) || peer.allowedIps.length === 0) {
-      return err(
-        new CoreError(CoreErrorCode.INVALID_CIDR, 'Peer allowedIps cannot be empty.')
-      );
+      return err(new CoreError(CoreErrorCode.INVALID_CIDR, 'Peer allowedIps cannot be empty.'));
     }
     for (const cidr of peer.allowedIps) {
       const parsed = parseCidr(cidr);
@@ -171,41 +197,62 @@ export class WireGuardProtocolAdapter implements TunnelBackendContract {
     return ok(config);
   }
 
-  /**
-   * Offline boundary session registration only. Never sends packets or connects.
-   */
+  public async prepare(_signal: AbortSignal): Promise<Result<void>> {
+    return err(
+      new CoreError(
+        CoreErrorCode.BACKEND_NOT_IMPLEMENTED,
+        'Native WireGuard backend is NOT IMPLEMENTED in this offline phase.'
+      )
+    );
+  }
+
+  public async connect(_signal: AbortSignal): Promise<Result<void>> {
+    return err(
+      new CoreError(
+        CoreErrorCode.BACKEND_NOT_IMPLEMENTED,
+        'Native WireGuard transport is NOT IMPLEMENTED in this offline phase.'
+      )
+    );
+  }
+
+  public async verifyHandshake(_signal: AbortSignal): Promise<Result<HandshakeEvidence>> {
+    return err(
+      new CoreError(
+        CoreErrorCode.BACKEND_NOT_IMPLEMENTED,
+        'Native WireGuard Noise_IKpsk2 handshake verification is NOT IMPLEMENTED.'
+      )
+    );
+  }
+
+  public async teardown(): Promise<void> {
+    // No native resources exist in this unimplemented boundary.
+  }
+
   public async prepareSession(
     config: WireGuardInterfaceConfig
   ): Promise<Result<{ sessionId: string }>> {
     const valid = this.validateConfig(config);
     if (!valid.ok) return valid;
 
-    const sessionId = `wg-local-session-${this.sessionSeq++}`;
-    this.sessions.set(sessionId, {
-      state: 'IDLE',
-      lastHandshakeMs: null,
-      rxBytes: 0,
-      txBytes: 0,
-    });
-    return ok({ sessionId });
-  }
-
-  public async destroySession(sessionId: string): Promise<void> {
-    this.sessions.delete(sessionId);
-  }
-
-  public getHandshakeState(sessionId: string): HandshakeSnapshot {
-    return (
-      this.sessions.get(sessionId) ?? {
-        state: 'IDLE',
-        lastHandshakeMs: null,
-        rxBytes: 0,
-        txBytes: 0,
-      }
+    return err(
+      new CoreError(
+        CoreErrorCode.BACKEND_NOT_IMPLEMENTED,
+        'WireGuard session creation requires a compiled native WireGuard backend (NOT IMPLEMENTED).'
+      )
     );
   }
 
-  public activeSessionCount(): number {
-    return this.sessions.size;
+  public async destroySession(_sessionId: string): Promise<void> {
+    // No active native sessions exist.
+  }
+
+  public getHandshakeState(_sessionId: string): HandshakeSnapshot {
+    return {
+      state: 'UNIMPLEMENTED',
+      lastHandshakeMs: null,
+      rxBytes: 0,
+      txBytes: 0,
+      implementationStatus: 'NOT_IMPLEMENTED',
+    };
   }
 }

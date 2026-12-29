@@ -1,22 +1,27 @@
 /**
- * AARAG VPN CORE — Tunnel Engine (Formal Finite State Machine)
+ * CIPHER-CORE — Tunnel Engine (Hardened 9-State Finite State Machine)
  *
  * States:
- *   DISCONNECTED -> INITIALIZING -> CONNECTING -> CONNECTED
- *   CONNECTED -> DEGRADED | STOPPING | FAILED
- *   DEGRADED -> RECONNECTING | CONNECTED | STOPPING | FAILED
- *   RECONNECTING -> CONNECTING | CONNECTED | STOPPING | FAILED
- *   INITIALIZING -> CONNECTING | STOPPING | FAILED
- *   CONNECTING -> CONNECTED | DEGRADED | RECONNECTING | STOPPING | FAILED
- *   STOPPING -> DISCONNECTED | FAILED
- *   FAILED -> INITIALIZING | RECONNECTING | STOPPING | DISCONNECTED
+ *   IDLE -> PREPARING -> CONNECTING -> HANDSHAKING -> CONNECTED
+ *   CONNECTED -> RECONNECTING | DISCONNECTING | FAILED
+ *   RECONNECTING -> PREPARING | CONNECTING | HANDSHAKING | DISCONNECTING | FAILED
+ *   PREPARING -> CONNECTING | DISCONNECTING | FAILED
+ *   CONNECTING -> HANDSHAKING | DISCONNECTING | FAILED
+ *   HANDSHAKING -> CONNECTED | RECONNECTING | DISCONNECTING | FAILED
+ *   DISCONNECTING -> DISCONNECTED | FAILED
+ *   DISCONNECTED -> PREPARING | IDLE
+ *   FAILED -> PREPARING | RECONNECTING | DISCONNECTING | DISCONNECTED
  *
- * Guarantees:
- * - Strictly validated transition matrix (all illegal transitions rejected)
- * - Idempotent connect / disconnect operations
- * - Serialized operation queue (prevents concurrent state corruption)
- * - Cancellation safety via AbortController during INIT/CONNECT/RECONNECT
- * - Deterministic timeout enforcement and resource cleanup on failure
+ * Security Invariants:
+ * 1. CONNECTED is NEVER reachable without an explicit backend driver that
+ *    completes prepare() -> connect() -> verifyHandshake().
+ * 2. Absent/missing backend drivers fail closed with BACKEND_NOT_IMPLEMENTED.
+ * 3. Simulated backends MUST declare `kind: 'SIMULATED_OFFLINE'` and are
+ *    rejected unless `allowSimulatedBackend: true` is explicitly configured.
+ * 4. Every async boundary checks epoch + AbortSignal so stale completions can
+ *    never mutate a newer session or reach CONNECTED after cancellation.
+ * 5. disconnect() is idempotent, cancels queued connect() requests, and waits
+ *    for LIFO resource teardown.
  */
 
 import { CoreError, CoreErrorCode, Result, err, ok } from '../errors';
@@ -24,70 +29,94 @@ import { DiagnosticsEngine } from '../diagnostics';
 import { ResourceManager } from '../resources';
 
 export enum TunnelState {
-  DISCONNECTED = 'DISCONNECTED',
-  INITIALIZING = 'INITIALIZING',
+  IDLE = 'IDLE',
+  PREPARING = 'PREPARING',
   CONNECTING = 'CONNECTING',
+  HANDSHAKING = 'HANDSHAKING',
   CONNECTED = 'CONNECTED',
-  DEGRADED = 'DEGRADED',
   RECONNECTING = 'RECONNECTING',
-  STOPPING = 'STOPPING',
+  DISCONNECTING = 'DISCONNECTING',
+  DISCONNECTED = 'DISCONNECTED',
   FAILED = 'FAILED',
 }
 
 export const ALL_TUNNEL_STATES: readonly TunnelState[] = Object.freeze([
-  TunnelState.DISCONNECTED,
-  TunnelState.INITIALIZING,
+  TunnelState.IDLE,
+  TunnelState.PREPARING,
   TunnelState.CONNECTING,
+  TunnelState.HANDSHAKING,
   TunnelState.CONNECTED,
-  TunnelState.DEGRADED,
   TunnelState.RECONNECTING,
-  TunnelState.STOPPING,
+  TunnelState.DISCONNECTING,
+  TunnelState.DISCONNECTED,
   TunnelState.FAILED,
 ]);
 
 export const LEGAL_TRANSITIONS: Readonly<Record<TunnelState, readonly TunnelState[]>> =
   Object.freeze({
-    [TunnelState.DISCONNECTED]: Object.freeze([TunnelState.INITIALIZING]),
-    [TunnelState.INITIALIZING]: Object.freeze([
+    [TunnelState.IDLE]: Object.freeze([TunnelState.PREPARING, TunnelState.DISCONNECTED]),
+    [TunnelState.PREPARING]: Object.freeze([
       TunnelState.CONNECTING,
-      TunnelState.STOPPING,
+      TunnelState.DISCONNECTING,
       TunnelState.FAILED,
     ]),
     [TunnelState.CONNECTING]: Object.freeze([
+      TunnelState.HANDSHAKING,
+      TunnelState.DISCONNECTING,
+      TunnelState.FAILED,
+    ]),
+    [TunnelState.HANDSHAKING]: Object.freeze([
       TunnelState.CONNECTED,
-      TunnelState.DEGRADED,
       TunnelState.RECONNECTING,
-      TunnelState.STOPPING,
+      TunnelState.DISCONNECTING,
       TunnelState.FAILED,
     ]),
     [TunnelState.CONNECTED]: Object.freeze([
-      TunnelState.DEGRADED,
-      TunnelState.STOPPING,
-      TunnelState.FAILED,
-    ]),
-    [TunnelState.DEGRADED]: Object.freeze([
-      TunnelState.CONNECTED,
       TunnelState.RECONNECTING,
-      TunnelState.STOPPING,
+      TunnelState.DISCONNECTING,
       TunnelState.FAILED,
     ]),
     [TunnelState.RECONNECTING]: Object.freeze([
+      TunnelState.PREPARING,
       TunnelState.CONNECTING,
-      TunnelState.CONNECTED,
-      TunnelState.STOPPING,
+      TunnelState.HANDSHAKING,
+      TunnelState.DISCONNECTING,
       TunnelState.FAILED,
     ]),
-    [TunnelState.STOPPING]: Object.freeze([
+    [TunnelState.DISCONNECTING]: Object.freeze([
       TunnelState.DISCONNECTED,
       TunnelState.FAILED,
     ]),
+    [TunnelState.DISCONNECTED]: Object.freeze([
+      TunnelState.PREPARING,
+      TunnelState.IDLE,
+    ]),
     [TunnelState.FAILED]: Object.freeze([
-      TunnelState.INITIALIZING,
+      TunnelState.PREPARING,
       TunnelState.RECONNECTING,
-      TunnelState.STOPPING,
+      TunnelState.DISCONNECTING,
       TunnelState.DISCONNECTED,
     ]),
   });
+
+export type BackendKind = 'REAL' | 'SIMULATED_OFFLINE';
+
+export interface HandshakeEvidence {
+  readonly authenticated: boolean;
+  readonly backendKind: BackendKind;
+  readonly peerKeyFingerprint: string;
+  readonly verifiedAtMs: number;
+  readonly evidenceType: 'CRYPTOGRAPHIC_NOISE_IK' | 'OFFLINE_SIMULATION_ONLY';
+}
+
+export interface TunnelBackendDriver {
+  readonly backendId: string;
+  readonly kind: BackendKind;
+  prepare(signal: AbortSignal): Promise<Result<void>>;
+  connect(signal: AbortSignal): Promise<Result<void>>;
+  verifyHandshake(signal: AbortSignal): Promise<Result<HandshakeEvidence>>;
+  teardown(): Promise<void>;
+}
 
 export interface TransitionRecord {
   readonly seq: number;
@@ -96,12 +125,7 @@ export interface TransitionRecord {
   readonly reason: string;
   readonly timestampMs: number;
   readonly outcome: 'APPLIED' | 'REJECTED' | 'IDEMPOTENT';
-}
-
-export interface TunnelLifecycleHooks {
-  readonly onInitialize?: (signal: AbortSignal) => Promise<void>;
-  readonly onConnect?: (signal: AbortSignal) => Promise<void>;
-  readonly onStop?: () => Promise<void>;
+  readonly sessionEpoch: number;
 }
 
 export interface TunnelEngineOptions {
@@ -109,6 +133,12 @@ export interface TunnelEngineOptions {
   readonly resources?: ResourceManager;
   readonly connectTimeoutMs?: number;
   readonly maxHistory?: number;
+  /**
+   * Secure default: FALSE.
+   * Simulated backends cannot reach CONNECTED unless explicitly opted in
+   * for offline development/testing.
+   */
+  readonly allowSimulatedBackend?: boolean;
 }
 
 export class TunnelEngine {
@@ -117,9 +147,13 @@ export class TunnelEngine {
   private readonly resources: ResourceManager;
   private readonly connectTimeoutMs: number;
   private readonly maxHistory: number;
+  private readonly allowSimulatedBackend: boolean;
   private readonly history: TransitionRecord[] = [];
   private readonly listeners = new Set<(state: TunnelState, record: TransitionRecord) => void>();
   private activeAbortController: AbortController | null = null;
+  private activeBackend: TunnelBackendDriver | null = null;
+  private activeEvidence: HandshakeEvidence | null = null;
+  private activeConnectionMode: BackendKind | null = null;
   private inFlightChain: Promise<unknown> = Promise.resolve();
   private inFlightCount = 0;
   private epoch = 0;
@@ -133,16 +167,36 @@ export class TunnelEngine {
     this.resources = options?.resources ?? new ResourceManager();
     this.connectTimeoutMs = options?.connectTimeoutMs ?? 5_000;
     this.maxHistory = options?.maxHistory ?? 200;
+    this.allowSimulatedBackend = options?.allowSimulatedBackend ?? false;
   }
 
   public getState(): TunnelState {
     return this.currentState;
   }
 
+  public getConnectionMode(): BackendKind | null {
+    return this.activeConnectionMode;
+  }
+
+  public getHandshakeEvidence(): HandshakeEvidence | null {
+    return this.activeEvidence;
+  }
+
+  /**
+   * Returns true ONLY when connected through a REAL (non-simulated) backend
+   * with verified cryptographic handshake evidence.
+   */
+  public isAuthenticatedRealTunnel(): boolean {
+    return (
+      this.currentState === TunnelState.CONNECTED &&
+      this.activeConnectionMode === 'REAL' &&
+      this.activeEvidence?.authenticated === true &&
+      this.activeEvidence.evidenceType === 'CRYPTOGRAPHIC_NOISE_IK'
+    );
+  }
+
   public getLastError(): { code: CoreErrorCode; message: string } | null {
-    if (!this.lastErrorCode || !this.lastErrorMessage) {
-      return null;
-    }
+    if (!this.lastErrorCode || !this.lastErrorMessage) return null;
     return { code: this.lastErrorCode, message: this.lastErrorMessage };
   }
 
@@ -166,11 +220,27 @@ export class TunnelEngine {
   }
 
   /**
-   * Direct, strictly validated FSM transition. Rejects illegal jumps and records
-   * every applied or rejected attempt in the audit history.
+   * Direct FSM transition. Note: transitioning directly into CONNECTED via
+   * this low-level method is REJECTED unless handshake evidence is present;
+   * callers must use connect(backend) to establish a tunnel.
    */
-  public transition(to: TunnelState, reason: string): Result<TunnelState> {
+  public transition(
+    to: TunnelState,
+    reason: string,
+    options?: { evidence?: HandshakeEvidence; internalAuthGate?: boolean }
+  ): Result<TunnelState> {
     const from = this.currentState;
+
+    if (to === TunnelState.CONNECTED && !options?.internalAuthGate) {
+      this.recordTransition(from, to, `${reason} (blocked: missing verified handshake)`, 'REJECTED');
+      return err(
+        new CoreError(
+          CoreErrorCode.HANDSHAKE_UNVERIFIED,
+          'Direct transition to CONNECTED is forbidden without verified backend handshake evidence.'
+        )
+      );
+    }
+
     if (!this.canTransition(from, to)) {
       const record = this.recordTransition(from, to, reason, 'REJECTED');
       this.diagnostics.log(
@@ -189,9 +259,20 @@ export class TunnelEngine {
     }
 
     this.currentState = to;
-    if (to === TunnelState.CONNECTED || to === TunnelState.DISCONNECTED) {
+    if (to === TunnelState.CONNECTED) {
       this.lastErrorCode = null;
       this.lastErrorMessage = null;
+      if (options?.evidence) {
+        this.activeEvidence = Object.freeze({ ...options.evidence });
+        this.activeConnectionMode = options.evidence.backendKind;
+      }
+    } else if (to === TunnelState.DISCONNECTED || to === TunnelState.IDLE || to === TunnelState.FAILED) {
+      this.activeEvidence = null;
+      this.activeConnectionMode = null;
+      if (to === TunnelState.DISCONNECTED || to === TunnelState.IDLE) {
+        this.lastErrorCode = null;
+        this.lastErrorMessage = null;
+      }
     }
 
     const record = this.recordTransition(from, to, reason, 'APPLIED');
@@ -206,11 +287,47 @@ export class TunnelEngine {
   }
 
   /**
-   * High-level connect flow with idempotency, cancellation safety, timeout,
-   * resource tracking, and serialized concurrency protection.
+   * Establishes a tunnel ONLY through an explicit, validated backend driver.
+   * Rejects absent backends and rejects simulated backends unless opted in.
    */
-  public connect(hooks?: TunnelLifecycleHooks, timeoutMs?: number): Promise<Result<TunnelState>> {
-    // Idempotent fast path ONLY when no operations are queued or active
+  public connect(
+    backend?: TunnelBackendDriver | null,
+    timeoutMs?: number
+  ): Promise<Result<TunnelState>> {
+    if (!backend) {
+      this.recordTransition(
+        this.currentState,
+        TunnelState.CONNECTED,
+        'Rejected connect: no backend driver supplied',
+        'REJECTED'
+      );
+      return Promise.resolve(
+        err(
+          new CoreError(
+            CoreErrorCode.BACKEND_NOT_IMPLEMENTED,
+            'No VPN backend driver provided; cannot establish a tunnel connection.'
+          )
+        )
+      );
+    }
+
+    if (backend.kind === 'SIMULATED_OFFLINE' && !this.allowSimulatedBackend) {
+      this.recordTransition(
+        this.currentState,
+        TunnelState.CONNECTED,
+        'Rejected simulated backend (allowSimulatedBackend=false)',
+        'REJECTED'
+      );
+      return Promise.resolve(
+        err(
+          new CoreError(
+            CoreErrorCode.SIMULATION_REJECTED,
+            'Simulated backend rejected because allowSimulatedBackend is disabled.'
+          )
+        )
+      );
+    }
+
     if (this.inFlightCount === 0 && this.currentState === TunnelState.CONNECTED) {
       this.recordTransition(
         TunnelState.CONNECTED,
@@ -224,7 +341,6 @@ export class TunnelEngine {
     const requestEpoch = ++this.epoch;
 
     return this.enqueue(async () => {
-      // If a disconnect() arrived after this connect() was queued, cancel cleanly.
       if (requestEpoch < this.lastDisconnectEpoch) {
         this.recordTransition(
           this.currentState,
@@ -251,6 +367,7 @@ export class TunnelEngine {
       }
 
       if (
+        this.currentState !== TunnelState.IDLE &&
         this.currentState !== TunnelState.DISCONNECTED &&
         this.currentState !== TunnelState.FAILED
       ) {
@@ -262,79 +379,96 @@ export class TunnelEngine {
         );
       }
 
-      const myEpoch = requestEpoch;
       const controller = new AbortController();
       this.activeAbortController = controller;
+      this.activeBackend = backend;
       const effectiveTimeout = timeoutMs ?? this.connectTimeoutMs;
 
-      const initRes = this.transition(TunnelState.INITIALIZING, 'Connect requested');
-      if (!initRes.ok) {
-        return initRes;
+      const prepRes = this.transition(TunnelState.PREPARING, `Preparing backend ${backend.backendId} (${backend.kind})`);
+      if (!prepRes.ok) {
+        return prepRes;
       }
 
-      const fgHandle = this.resources.acquire('FOREGROUND_SERVICE', 'tunnel-service', () => {
-        /* platform adapter detaches service */
+      // Acquire tracked backend resource BEFORE awaiting prepare()
+      this.resources.acquire('PROTOCOL_BACKEND', backend.backendId, async () => {
+        await backend.teardown();
       });
 
       try {
-        await this.withTimeoutAndAbort(
-          async (signal) => {
-            if (hooks?.onInitialize) {
-              await hooks.onInitialize(signal);
-            }
-          },
+        const prepareResult = await this.runStage(
+          (signal) => backend.prepare(signal),
           effectiveTimeout,
           controller.signal,
-          'INITIALIZING'
+          'PREPARING'
         );
-
-        if (this.epoch !== myEpoch || controller.signal.aborted) {
-          return await this.abortAndCleanup(myEpoch, 'Cancelled during initialization');
+        if (this.isStale(requestEpoch, controller.signal)) {
+          return await this.abortAndCleanup('Cancelled during PREPARING');
+        }
+        if (!prepareResult.ok) {
+          throw prepareResult.error;
         }
 
-        const tunHandle = this.resources.acquire('TUN_INTERFACE', 'aarag-tun0', () => {
-          /* platform adapter closes TUN fd */
-        });
-        void tunHandle;
+        const connStateRes = this.transition(TunnelState.CONNECTING, 'Backend prepared');
+        if (!connStateRes.ok) throw connStateRes.error;
 
-        const connRes = this.transition(TunnelState.CONNECTING, 'Initialization complete');
-        if (!connRes.ok) {
-          await this.resources.releaseAll();
-          return connRes;
-        }
-
-        await this.withTimeoutAndAbort(
-          async (signal) => {
-            if (hooks?.onConnect) {
-              await hooks.onConnect(signal);
-            }
-          },
+        const connectResult = await this.runStage(
+          (signal) => backend.connect(signal),
           effectiveTimeout,
           controller.signal,
           'CONNECTING'
         );
-
-        if (this.epoch !== myEpoch || controller.signal.aborted) {
-          return await this.abortAndCleanup(myEpoch, 'Cancelled during connecting');
+        if (this.isStale(requestEpoch, controller.signal)) {
+          return await this.abortAndCleanup('Cancelled during CONNECTING');
+        }
+        if (!connectResult.ok) {
+          throw connectResult.error;
         }
 
-        const connectedRes = this.transition(TunnelState.CONNECTED, 'Tunnel handshake verified');
+        const hsStateRes = this.transition(TunnelState.HANDSHAKING, 'Transport ready; awaiting handshake verification');
+        if (!hsStateRes.ok) throw hsStateRes.error;
+
+        const evidenceResult = await this.runStage(
+          (signal) => backend.verifyHandshake(signal),
+          effectiveTimeout,
+          controller.signal,
+          'HANDSHAKING'
+        );
+        if (this.isStale(requestEpoch, controller.signal)) {
+          return await this.abortAndCleanup('Cancelled during HANDSHAKING');
+        }
+        if (!evidenceResult.ok) {
+          throw evidenceResult.error;
+        }
+
+        const evidence = evidenceResult.value;
+        this.validateHandshakeEvidence(evidence, backend.kind);
+
+        const connectedRes = this.transition(
+          TunnelState.CONNECTED,
+          backend.kind === 'SIMULATED_OFFLINE'
+            ? 'Connected (SIMULATED_OFFLINE — NOT a real VPN tunnel)'
+            : 'Connected with verified cryptographic handshake',
+          { evidence, internalAuthGate: true }
+        );
         return connectedRes;
       } catch (rawError) {
         const coreErr = this.normalizeError(rawError);
-        if (coreErr.code === CoreErrorCode.OPERATION_CANCELLED || controller.signal.aborted) {
-          return await this.abortAndCleanup(myEpoch, 'Operation cancelled');
+        if (coreErr.code === CoreErrorCode.OPERATION_CANCELLED || this.isStale(requestEpoch, controller.signal)) {
+          return await this.abortAndCleanup(coreErr.message);
         }
 
         this.lastErrorCode = coreErr.code;
         this.lastErrorMessage = coreErr.message;
         await this.resources.releaseAll();
+        this.activeBackend = null;
+        this.activeEvidence = null;
+        this.activeConnectionMode = null;
+
         if (this.canTransition(this.currentState, TunnelState.FAILED)) {
           this.transition(TunnelState.FAILED, coreErr.message);
         }
         return err(coreErr);
       } finally {
-        void fgHandle;
         if (this.activeAbortController === controller) {
           this.activeAbortController = null;
         }
@@ -342,13 +476,7 @@ export class TunnelEngine {
     });
   }
 
-  /**
-   * Idempotent, cancellation-safe disconnect. Immediately signals any in-flight
-   * INITIALIZING/CONNECTING operation to abort, cleans up all tracked resources,
-   * and transitions cleanly to DISCONNECTED.
-   */
-  public disconnect(hooks?: TunnelLifecycleHooks, reason = 'Disconnect requested'): Promise<Result<TunnelState>> {
-    // Signal abort immediately even before acquiring the serialized queue
+  public disconnect(reason = 'Disconnect requested'): Promise<Result<TunnelState>> {
     this.epoch += 1;
     this.lastDisconnectEpoch = this.epoch;
     if (this.activeAbortController) {
@@ -372,6 +500,9 @@ export class TunnelEngine {
     return this.enqueue(async () => {
       if (this.currentState === TunnelState.DISCONNECTED) {
         await this.resources.releaseAll();
+        this.activeBackend = null;
+        this.activeEvidence = null;
+        this.activeConnectionMode = null;
         this.recordTransition(
           TunnelState.DISCONNECTED,
           TunnelState.DISCONNECTED,
@@ -381,44 +512,42 @@ export class TunnelEngine {
         return ok(TunnelState.DISCONNECTED);
       }
 
-      if (this.canTransition(this.currentState, TunnelState.STOPPING)) {
-        this.transition(TunnelState.STOPPING, reason);
+      if (this.canTransition(this.currentState, TunnelState.DISCONNECTING)) {
+        this.transition(TunnelState.DISCONNECTING, reason);
       }
 
-      try {
-        if (hooks?.onStop) {
-          await hooks.onStop();
-        }
-      } catch (rawError) {
-        const coreErr = this.normalizeError(rawError);
-        this.diagnostics.log('WARN', 'TunnelEngine', `Stop hook error: ${coreErr.message}`);
-      } finally {
-        await this.resources.releaseAll();
+      const releaseSummary = await this.resources.releaseAll();
+      this.activeBackend = null;
+      this.activeEvidence = null;
+      this.activeConnectionMode = null;
+
+      if (releaseSummary.failures > 0) {
+        this.diagnostics.log(
+          'ERROR',
+          'TunnelEngine',
+          `Resource cleanup encountered ${releaseSummary.failures} failure(s) during disconnect.`
+        );
       }
 
-      if (this.currentState === TunnelState.STOPPING) {
-        return this.transition(TunnelState.DISCONNECTED, 'Cleanup complete');
-      }
-
-      if (this.currentState === TunnelState.FAILED) {
-        return this.transition(TunnelState.DISCONNECTED, 'Recovered from FAILED via disconnect');
+      if (this.currentState === TunnelState.DISCONNECTING || this.currentState === TunnelState.FAILED) {
+        return this.transition(TunnelState.DISCONNECTED, 'Teardown complete');
       }
 
       return ok(this.currentState);
     });
   }
 
-  public markDegraded(reason: string): Result<TunnelState> {
-    return this.transition(TunnelState.DEGRADED, reason);
-  }
-
   public startReconnecting(reason: string): Result<TunnelState> {
+    this.activeEvidence = null;
+    this.activeConnectionMode = null;
     return this.transition(TunnelState.RECONNECTING, reason);
   }
 
   public markFailed(code: CoreErrorCode, message: string): Result<TunnelState> {
     this.lastErrorCode = code;
     this.lastErrorMessage = message;
+    this.activeEvidence = null;
+    this.activeConnectionMode = null;
     void this.resources.releaseAll();
     if (this.currentState === TunnelState.FAILED) {
       this.recordTransition(TunnelState.FAILED, TunnelState.FAILED, message, 'IDEMPOTENT');
@@ -427,26 +556,56 @@ export class TunnelEngine {
     return this.transition(TunnelState.FAILED, message);
   }
 
-  public resetToDisconnected(): Result<TunnelState> {
-    this.epoch += 1;
-    if (this.activeAbortController) {
-      this.activeAbortController.abort();
-      this.activeAbortController = null;
-    }
-    void this.resources.releaseAll();
-    if (this.currentState === TunnelState.DISCONNECTED) {
-      return ok(TunnelState.DISCONNECTED);
-    }
-    if (this.canTransition(this.currentState, TunnelState.STOPPING)) {
-      this.transition(TunnelState.STOPPING, 'Forced safe reset');
-    }
-    return this.transition(TunnelState.DISCONNECTED, 'Forced safe reset complete');
+  public async resetToDisconnected(): Promise<Result<TunnelState>> {
+    return this.disconnect('Forced safe reset');
   }
 
-  private async abortAndCleanup(_epoch: number, reason: string): Promise<Result<TunnelState>> {
+  private validateHandshakeEvidence(evidence: HandshakeEvidence, expectedKind: BackendKind): void {
+    if (!evidence || typeof evidence !== 'object') {
+      throw new CoreError(
+        CoreErrorCode.HANDSHAKE_UNVERIFIED,
+        'Backend returned empty handshake evidence.'
+      );
+    }
+    if (evidence.backendKind !== expectedKind) {
+      throw new CoreError(
+        CoreErrorCode.HANDSHAKE_UNVERIFIED,
+        `Handshake evidence kind mismatch: expected ${expectedKind}, got ${evidence.backendKind}.`
+      );
+    }
+    if (!evidence.peerKeyFingerprint || evidence.peerKeyFingerprint.length < 8) {
+      throw new CoreError(
+        CoreErrorCode.HANDSHAKE_UNVERIFIED,
+        'Handshake evidence missing peerKeyFingerprint.'
+      );
+    }
+    if (expectedKind === 'REAL') {
+      if (!evidence.authenticated || evidence.evidenceType !== 'CRYPTOGRAPHIC_NOISE_IK') {
+        throw new CoreError(
+          CoreErrorCode.HANDSHAKE_UNVERIFIED,
+          'REAL backend must provide authenticated CRYPTOGRAPHIC_NOISE_IK handshake evidence.'
+        );
+      }
+    } else if (evidence.evidenceType !== 'OFFLINE_SIMULATION_ONLY') {
+      throw new CoreError(
+        CoreErrorCode.HANDSHAKE_UNVERIFIED,
+        'Simulated backend cannot claim CRYPTOGRAPHIC_NOISE_IK evidence.'
+      );
+    }
+  }
+
+  private isStale(requestEpoch: number, signal: AbortSignal): boolean {
+    return requestEpoch < this.lastDisconnectEpoch || requestEpoch !== this.epoch || signal.aborted;
+  }
+
+  private async abortAndCleanup(reason: string): Promise<Result<TunnelState>> {
     await this.resources.releaseAll();
-    if (this.canTransition(this.currentState, TunnelState.STOPPING)) {
-      this.transition(TunnelState.STOPPING, reason);
+    this.activeBackend = null;
+    this.activeEvidence = null;
+    this.activeConnectionMode = null;
+
+    if (this.canTransition(this.currentState, TunnelState.DISCONNECTING)) {
+      this.transition(TunnelState.DISCONNECTING, reason);
     }
     if (this.canTransition(this.currentState, TunnelState.DISCONNECTED)) {
       this.transition(TunnelState.DISCONNECTED, 'Aborted and cleaned up');
@@ -466,69 +625,64 @@ export class TunnelEngine {
     return run;
   }
 
-  private withTimeoutAndAbort(
-    fn: (signal: AbortSignal) => Promise<void>,
+  private runStage<T>(
+    fn: (signal: AbortSignal) => Promise<Result<T>>,
     timeoutMs: number,
     signal: AbortSignal,
     stage: string
-  ): Promise<void> {
+  ): Promise<Result<T>> {
     if (signal.aborted) {
       return Promise.reject(
         new CoreError(CoreErrorCode.OPERATION_CANCELLED, `Cancelled before ${stage}.`)
       );
     }
 
-    return new Promise<void>((resolve, reject) => {
+    const stageController = new AbortController();
+    const onParentAbort = () => stageController.abort();
+    signal.addEventListener('abort', onParentAbort, { once: true });
+
+    return new Promise<Result<T>>((resolve, reject) => {
       let settled = false;
 
-      const onAbort = () => {
+      const finish = (cb: () => void) => {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
-          reject(new CoreError(CoreErrorCode.OPERATION_CANCELLED, `Cancelled during ${stage}.`));
+          signal.removeEventListener('abort', onParentAbort);
+          cb();
         }
       };
 
+      const onAbort = () => {
+        stageController.abort();
+        finish(() =>
+          reject(new CoreError(CoreErrorCode.OPERATION_CANCELLED, `Cancelled during ${stage}.`))
+        );
+      };
+      stageController.signal.addEventListener('abort', onAbort, { once: true });
+
       const timer = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          signal.removeEventListener('abort', onAbort);
+        // Propagate abort directly to the underlying stage promise on timeout!
+        stageController.abort();
+        finish(() =>
           reject(
             new CoreError(
               CoreErrorCode.OPERATION_TIMEOUT,
               `Timeout (${timeoutMs}ms) during ${stage}.`
             )
-          );
-        }
+          )
+        );
       }, timeoutMs);
 
-      signal.addEventListener('abort', onAbort, { once: true });
-
       Promise.resolve()
-        .then(() => fn(signal))
-        .then(() => {
-          if (!settled) {
-            settled = true;
-            clearTimeout(timer);
-            signal.removeEventListener('abort', onAbort);
-            resolve();
-          }
-        })
-        .catch((error) => {
-          if (!settled) {
-            settled = true;
-            clearTimeout(timer);
-            signal.removeEventListener('abort', onAbort);
-            reject(error);
-          }
-        });
+        .then(() => fn(stageController.signal))
+        .then((res) => finish(() => resolve(res)))
+        .catch((error) => finish(() => reject(error)));
     });
   }
 
   private normalizeError(raw: unknown): CoreError {
-    if (raw instanceof CoreError) {
-      return raw;
-    }
+    if (raw instanceof CoreError) return raw;
     if (raw instanceof Error) {
       return new CoreError(CoreErrorCode.COMPONENT_CRASH, raw.message, { cause: raw });
     }
@@ -548,11 +702,16 @@ export class TunnelEngine {
       reason,
       timestampMs: Date.now(),
       outcome,
+      sessionEpoch: this.epoch,
     });
     if (this.history.length >= this.maxHistory) {
       this.history.shift();
     }
     this.history.push(record);
     return record;
+  }
+
+  public getActiveBackendId(): string | null {
+    return this.activeBackend?.backendId ?? null;
   }
 }

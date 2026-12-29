@@ -16,74 +16,54 @@ const DOC_TABS = [
     labelAr: 'Threat Model',
     labelEn: 'Threat Model',
     file: 'docs/THREAT_MODEL.md',
-    content: `TRUST BOUNDARIES
-1. UI <-> Core Engine: Untrusted user input is strictly validated before state mutation.
-2. Core <-> Android OS: OS may deny VpnService permission, kill processes, or drop TUN fd.
-3. Core <-> Protocol Backend: Opaque privateKeyHandleId only; raw private keys rejected.
-4. Core <-> Diagnostics: Deterministic redaction strips secrets before ring-buffer storage.
-
-MITIGATIONS VERIFIED OFFLINE
-- Kill Switch fail-closed on TUN loss (SEC-007-TUN-LOST)
-- IPv6 leak blackhole on IPV4_ONLY profile (SEC-016-IPV6-BLACKHOLE)
-- DNS leak blocked on timeout/corruption/handover (SEC-012-DNS-UNHEALTHY)
-- Connect/disconnect race condition FIXED & locked by regression test
-- Config tampering & __proto__ pollution blocked (SEC-001-TAMPER)
-- Retry storm prevented via bounded maxAttempts + exponential backoff + jitter`,
+    content: `TRUST BOUNDARIES (REMEDIATED)
+1. UI <-> Core Engine: Caller boolean bypasses removed; unforgeable ControlEndpointToken required.
+2. Core <-> Backend Driver: Absent backend fails with BACKEND_NOT_IMPLEMENTED. Simulated driver rejected unless allowSimulatedBackend=true.
+3. Core <-> Network OS: NetworkStateEngine holds TRANSITIONING/REVALIDATING until explicit backend revalidation succeeds on active networkId with monotonic seq.
+4. Core <-> Server Configs: TrustRootStore enforces Ed25519 signatures (WebCrypto) by default; no hardcoded trust root; self-asserted VERIFIED overridden.
+5. Core <-> Keys: No fake random WireGuard public keys; generateProductionKey() fails closed in JS.
+6. Core <-> Diagnostics/Resources: Bounded ring buffers, disposal guards, redacted cleanup failures.`,
   },
   {
-    id: 'security',
-    labelAr: 'Security Model',
-    labelEn: 'Security Model',
-    file: 'docs/SECURITY_MODEL.md',
-    content: `NON-NEGOTIABLE RULES
-- Secure-by-Default: SECURE_DEFAULT_POLICY enables Kill Switch, Fail-Closed, Full Tunnel, Dual-Stack IPv4+IPv6 protection, DNS-through-tunnel, and transition blocking.
-- Zero Custom Crypto: WireGuard cryptography is delegated strictly to the future audited native backend behind TunnelBackendContract.
-- Integrity Caveat: Offline config fingerprint uses FNV-1a 64-bit for local corruption/tamper tests only; production must use HMAC-SHA256 or Ed25519 signatures.
-- Android Least Privilege: allowBackup="false", BIND_VPN_SERVICE, SUPPORTS_ALWAYS_ON.`,
+    id: 'crypto',
+    labelAr: 'Cryptography',
+    labelEn: 'CRYPTOGRAPHY.md',
+    file: 'docs/CRYPTOGRAPHY.md',
+    content: `CRYPTOGRAPHIC BOUNDARY (NO CUSTOM CRYPTO)
+- Replaced FNV-1a authenticity claims completely.
+- Integrity digest (non-authenticating corruption check): WebCrypto SHA-256 (sha256Hex).
+- Server config authenticity: WebCrypto Ed25519 (verifyEd25519Signature) against explicit TrustRootStore.
+- WireGuard Noise_IKpsk2 / Curve25519 / ChaCha20-Poly1305: NOT IMPLEMENTED in JS. Must be delegated to a maintained native WireGuard backend.
+- JS memory zeroization: BEST_EFFORT_JS_MEMORY only (GC/JIT copies cannot be strictly guaranteed).`,
   },
   {
     id: 'android',
-    labelAr: 'Android Kotlin Boundary',
+    labelAr: 'Android Boundary',
     labelEn: 'Android Kotlin Boundary',
     file: 'android/AaragVpnService.kt',
-    content: `// Status: Architectural boundary contract only.
-// NOT Gradle-compiled or verified on a physical Android device in this environment.
-
-class AaragVpnService : VpnService() {
-    private val lifecycleMutex = Mutex()
-    private var tunDescriptor: ParcelFileDescriptor? = null
-
-    suspend fun establishBlockingTun(
-        mtu: Int,
-        ipv4Address: String,
-        ipv6Address: String?,
-        dnsResolvers: List<String>,
-        allowedAppsExcluded: List<String>,
-    ): Result<ParcelFileDescriptor> = lifecycleMutex.withLock {
-        val builder = Builder()
-            .setSession("AARAG-VPN-CORE")
-            .setMtu(mtu)
-            .setBlocking(true)
-            .addAddress(ipv4Address, 32)
-            .addRoute("0.0.0.0", 0)
-            // Always route ::/0 (blackhole IPv6 leak on IPv4-only profiles)
-            .addRoute("::", 0)
-        ...
-    }
-}`,
+    content: `// STATUS: NOT COMPILED / NOT VERIFIED ON ANDROID SDK OR DEVICE.
+//
+// Remediations applied:
+// 1. ACTION_CONNECT returns START_NOT_STICKY (no misleading START_REDELIVER_INTENT).
+// 2. AtomicReference<ParcelFileDescriptor?> + AtomicLong generation guard prevents
+//    double-close and establish/disconnect races.
+// 3. NetworkTransitionMonitor holds Transitioning/Revalidating until explicit
+//    confirmBackendRevalidation(networkId, authenticatedHandshakeConfirmed).
+// 4. res/xml/data_extraction_rules.xml added to eliminate broken manifest ref.`,
   },
   {
-    id: 'limitations',
-    labelAr: 'القيود والمخاطر المتبقية',
-    labelEn: 'Limitations & Risks',
-    file: 'docs/FAILURE_MODES.md',
-    content: `EXPLICIT HONEST LIMITATIONS (CURRENT PHASE)
-1. Zero live VPN servers or external WireGuard handshakes exist.
-2. Offline policy tests cannot prove OS kernel routing or real packet leak immunity.
-3. Android Kotlin files (android/*.kt) have not yet been compiled with Android SDK/Gradle.
-4. No physical device testing (Doze, battery optimization, process kill, Always-On VPN).
-5. Code-coverage % tool (c8/istanbul) and external security audit are still pending.
-6. Local integrity fingerprint (FNV-1a) must be upgraded to cryptographic signatures in production.`,
+    id: 'status',
+    labelAr: 'الحالة والقيود',
+    labelEn: 'Status & Limitations',
+    file: 'docs/IMPLEMENTATION_STATUS.md',
+    content: `HONEST IMPLEMENTATION STATUS TAXONOMY
+- Core 9-state FSM, SecurityEngine, RoutingEngine, DnsEngine, NetworkStateEngine, ResourceManager, DiagnosticsEngine, ServerConfigEngine (Ed25519): IMPLEMENTED AND VERIFIED (offline Node.js + real source-code mutation).
+- SimulatedOfflineBackendDriver (platform/): SIMULATED (explicit opt-in test double only).
+- WireGuard live tunnel backend (protocol/): NOT IMPLEMENTED (returns BACKEND_NOT_IMPLEMENTED).
+- Native X25519 key derivation & hardware Keystore: NOT IMPLEMENTED / REQUIRES ANDROID DEVICE TESTING.
+- Android Gradle build, foreground service, Always-On VPN, Doze: REQUIRES ANDROID DEVICE TESTING.
+- External penetration test & packet capture (tcpdump/Wireshark): REQUIRES INDEPENDENT SECURITY REVIEW.
+- Remote GitHub cipher-core push: BLOCKED (workspace has no .git remote / credentials).`,
   },
 ] as const;
 
@@ -104,12 +84,12 @@ export function VerificationDocsView({
       <div className="pb-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">
-            {isAr ? 'مجموعة التحقق الحية والتوثيق الهندسي' : 'Live Verification Suite & Documentation'}
+            {isAr ? 'مجموعة التحقق الحية والتوثيق المحدّث' : 'Live Verification Suite & Updated Docs'}
           </h1>
           <p className="text-sm text-slate-600 mt-1">
             {isAr
-              ? `أدلة Node.js المسجّلة: ${RECORDED_NODE_EVIDENCE.nodeTestsPassed}/${RECORDED_NODE_EVIDENCE.nodeTestsTotal} اختبار ناجح · ${RECORDED_NODE_EVIDENCE.mutationKilled}/${RECORDED_NODE_EVIDENCE.mutationTotal} طفرات مكتشفة.`
-              : `Recorded local Node.js evidence: ${RECORDED_NODE_EVIDENCE.nodeTestsPassed}/${RECORDED_NODE_EVIDENCE.nodeTestsTotal} tests passed · ${RECORDED_NODE_EVIDENCE.mutationKilled}/${RECORDED_NODE_EVIDENCE.mutationTotal} mutants killed.`}
+              ? `أدلة Node.js المسجّلة: ${RECORDED_NODE_EVIDENCE.nodeTestsPassed}/${RECORDED_NODE_EVIDENCE.nodeTestsTotal} اختبار ناجح · ${RECORDED_NODE_EVIDENCE.mutationKilled}/${RECORDED_NODE_EVIDENCE.mutationTotal} طفرات شيفرة حقيقية مكتشفة.`
+              : `Recorded Node.js evidence: ${RECORDED_NODE_EVIDENCE.nodeTestsPassed}/${RECORDED_NODE_EVIDENCE.nodeTestsTotal} tests passed · ${RECORDED_NODE_EVIDENCE.mutationKilled}/${RECORDED_NODE_EVIDENCE.mutationTotal} real source-code mutants killed.`}
           </p>
         </div>
         <button
@@ -123,7 +103,6 @@ export function VerificationDocsView({
         </button>
       </div>
 
-      {/* Live Suite Results */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-900">
@@ -138,8 +117,8 @@ export function VerificationDocsView({
           <div className="p-8 text-center space-y-3">
             <p className="text-sm text-slate-600">
               {isAr
-                ? 'اضغط "تشغيل الفحص الحي الآن" لتنفيذ 9 اختبارات فعلية ضد وحدات النواة داخل المتصفح.'
-                : 'Click "Run Live Suite" to execute 9 real checks directly against the core modules.'}
+                ? 'اضغط "تشغيل الفحص الحي الآن" لتنفيذ 10 اختبارات فعلية ضد وحدات النواة المحصّنة داخل المتصفح.'
+                : 'Click "Run Live Suite" to execute 10 real checks directly against the hardened core modules.'}
             </p>
           </div>
         ) : (
@@ -168,7 +147,6 @@ export function VerificationDocsView({
         )}
       </section>
 
-      {/* Browsable Docs & Android Boundary */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-1 p-1 bg-slate-100 rounded-lg" role="tablist" aria-label="Documentation tabs">

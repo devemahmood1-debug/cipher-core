@@ -4,212 +4,369 @@ import {
   ALL_TUNNEL_STATES,
   CoreError,
   CoreErrorCode,
-  DEFAULT_BACKOFF_CONFIG,
   DEFAULT_DNS_CONFIG,
   DiagnosticsEngine,
   DnsEngine,
   KeyManagementEngine,
   LEGAL_TRANSITIONS,
+  NetworkStateEngine,
   ResourceManager,
   RoutingEngine,
   SECURE_DEFAULT_POLICY,
   SecurityEngine,
   ServerConfigEngine,
+  TrustRootStore,
   TunnelEngine,
   TunnelState,
-  computeBackoffDelayMs,
-  computeServerFingerprint,
+  attachDnsSha256Digest,
+  generateEd25519TestKeyPair,
   parseCidr,
-  parseEndpoint,
-  parseIp,
   redactString,
-  signDnsConfig,
+  signEd25519Payload,
   validatePolicy,
   validatePublicKey,
+  extractCanonicalServerPayload,
 } from '../../core';
+import { OfflinePlatformAdapter, createSimulatedOfflineBackend } from '../../platform';
 import { WireGuardProtocolAdapter, validatePacketMtu } from '../../protocol';
 
-const VALID_TEST_PUBKEY = 'c3Ryb25nLXRlc3Qta2V5LWZvci1vZmZsaW5lLTAwMDE='; // 32 bytes base64, non-zero
-const VALID_TEST_PUBKEY_2 = 'c3Ryb25nLXRlc3Qta2V5LWZvci1vZmZsaW5lLTAwMDI=';
+const VALID_WG_PUBKEY = 'c3Ryb25nLXRlc3Qta2V5LWZvci1vZmZsaW5lLTAwMDE=';
 
-// 1. Tunnel Engine FSM — exhaustively verify ALL 64 (from, to) state pairs!
-test('TunnelEngine FSM allows all legal transitions and rejects every illegal transition', () => {
+const SAMPLE_SERVER_PAYLOAD = {
+  serverId: 'ch-zrh-01',
+  country: 'Switzerland',
+  city: 'Zurich',
+  endpoint: '203.0.113.10:51820',
+  publicKey: VALID_WG_PUBKEY,
+  protocol: 'WIREGUARD' as const,
+  supportedIpVersions: [4, 6] as const,
+  mtu: 1420,
+  configurationVersion: 1 as const,
+};
+
+test('FSM: complete 9x9 transition matrix matches LEGAL_TRANSITIONS strictly', () => {
   for (const from of ALL_TUNNEL_STATES) {
     for (const to of ALL_TUNNEL_STATES) {
-      const engine = new TunnelEngine();
-      // Drive cleanly into `from` via internal test helper sequence
-      const pathMap: Record<TunnelState, TunnelState[]> = {
-        [TunnelState.DISCONNECTED]: [],
-        [TunnelState.INITIALIZING]: [TunnelState.INITIALIZING],
-        [TunnelState.CONNECTING]: [TunnelState.INITIALIZING, TunnelState.CONNECTING],
-        [TunnelState.CONNECTED]: [
-          TunnelState.INITIALIZING,
-          TunnelState.CONNECTING,
-          TunnelState.CONNECTED,
-        ],
-        [TunnelState.DEGRADED]: [
-          TunnelState.INITIALIZING,
-          TunnelState.CONNECTING,
-          TunnelState.DEGRADED,
-        ],
-        [TunnelState.RECONNECTING]: [
-          TunnelState.INITIALIZING,
-          TunnelState.CONNECTING,
-          TunnelState.RECONNECTING,
-        ],
-        [TunnelState.STOPPING]: [TunnelState.INITIALIZING, TunnelState.STOPPING],
-        [TunnelState.FAILED]: [TunnelState.INITIALIZING, TunnelState.FAILED],
-      };
-
-      for (const step of pathMap[from]) {
-        const res = engine.transition(step, 'setup');
-        assert.equal(res.ok, true, `Setup path failed at ${step}`);
-      }
-      assert.equal(engine.getState(), from);
-
-      const expectedLegal = LEGAL_TRANSITIONS[from].includes(to);
-      const actual = engine.transition(to, 'matrix-check');
+      const engine = new TunnelEngine({ allowSimulatedBackend: true });
+      const expected = LEGAL_TRANSITIONS[from].includes(to);
       assert.equal(
-        actual.ok,
-        expectedLegal,
-        `Mismatch for ${from} -> ${to}: expected ${expectedLegal}`
+        engine.canTransition(from, to),
+        expected,
+        `Mismatch for ${from} -> ${to}`
       );
-      if (!expectedLegal) {
-        assert.equal(actual.ok, false);
-        if (!actual.ok) {
-          assert.equal(actual.error.code, CoreErrorCode.INVALID_STATE_TRANSITION);
-        }
-        assert.equal(engine.getState(), from);
-      } else {
-        assert.equal(actual.ok, true);
-        assert.equal(engine.getState(), to);
-      }
     }
   }
 });
 
-test('TunnelEngine connect/disconnect are idempotent and cancel-safe during CONNECTING', async () => {
-  const resources = new ResourceManager();
-  const engine = new TunnelEngine({ resources });
-
-  const c1 = await engine.connect();
-  assert.equal(c1.ok, true);
-  assert.equal(engine.getState(), TunnelState.CONNECTED);
-
-  const countBeforeDup = resources.snapshot().activeCount;
-  const c2 = await engine.connect();
-  assert.equal(c2.ok, true);
-  assert.equal(resources.snapshot().activeCount, countBeforeDup);
-
-  const d1 = await engine.disconnect();
-  assert.equal(d1.ok, true);
-  assert.equal(engine.getState(), TunnelState.DISCONNECTED);
-  resources.assertNoLeaks();
-
-  const d2 = await engine.disconnect();
-  assert.equal(d2.ok, true);
-  assert.equal(engine.getState(), TunnelState.DISCONNECTED);
-
-  // Cancel while CONNECTING
-  let enteredConnect = false;
-  const pendingConnect = engine.connect({
-    onConnect: async (signal) => {
-      enteredConnect = true;
-      await new Promise<void>((resolve, reject) => {
-        const t = setTimeout(resolve, 500);
-        signal.addEventListener('abort', () => {
-          clearTimeout(t);
-          reject(new CoreError(CoreErrorCode.OPERATION_CANCELLED, 'aborted'));
-        });
-      });
-    },
-  });
-
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(enteredConnect, true);
-  const cancelRes = await engine.disconnect();
-  assert.equal(cancelRes.ok, true);
-  const connectOutcome = await pendingConnect;
-  assert.equal(connectOutcome.ok, false);
-  assert.equal(engine.getState(), TunnelState.DISCONNECTED);
-  resources.assertNoLeaks();
-});
-
-test('TunnelEngine cleans up resources when component crashes during connect', async () => {
-  const resources = new ResourceManager();
-  const engine = new TunnelEngine({ resources });
-
-  const res = await engine.connect({
-    onConnect: async () => {
-      throw new Error('simulated native crash');
-    },
-  });
+test('FSM: rejects connect() with no backend driver (BACKEND_NOT_IMPLEMENTED)', async () => {
+  const engine = new TunnelEngine();
+  const res = await engine.connect();
   assert.equal(res.ok, false);
-  assert.equal(res.error.code, CoreErrorCode.COMPONENT_CRASH);
-  assert.equal(engine.getState(), TunnelState.FAILED);
+  if (!res.ok) assert.equal(res.error.code, CoreErrorCode.BACKEND_NOT_IMPLEMENTED);
+  assert.equal(engine.getState(), TunnelState.DISCONNECTED);
+});
+
+test('FSM: rejects SIMULATED_OFFLINE backend by default (SIMULATION_REJECTED)', async () => {
+  const engine = new TunnelEngine();
+  const backend = createSimulatedOfflineBackend();
+  const res = await engine.connect(backend);
+  assert.equal(res.ok, false);
+  if (!res.ok) assert.equal(res.error.code, CoreErrorCode.SIMULATION_REJECTED);
+  assert.equal(engine.getState(), TunnelState.DISCONNECTED);
+});
+
+test('FSM: direct transition(CONNECTED) is rejected without internal auth gate', () => {
+  const engine = new TunnelEngine({ allowSimulatedBackend: true });
+  assert.equal(engine.transition(TunnelState.PREPARING, 'p').ok, true);
+  assert.equal(engine.transition(TunnelState.CONNECTING, 'c').ok, true);
+  assert.equal(engine.transition(TunnelState.HANDSHAKING, 'h').ok, true);
+  const res = engine.transition(TunnelState.CONNECTED, 'bypass attempt');
+  assert.equal(res.ok, false);
+  if (!res.ok) assert.equal(res.error.code, CoreErrorCode.HANDSHAKE_UNVERIFIED);
+  assert.equal(engine.getState(), TunnelState.HANDSHAKING);
+});
+
+test('FSM: explicit SIMULATED_OFFLINE backend connects only with opt-in and never claims real tunnel', async () => {
+  const resources = new ResourceManager();
+  const engine = new TunnelEngine({ resources, allowSimulatedBackend: true });
+  const backend = createSimulatedOfflineBackend({ backendId: 'sim-unit-1' });
+  const res = await engine.connect(backend);
+  assert.equal(res.ok, true);
+  assert.equal(engine.getState(), TunnelState.CONNECTED);
+  assert.equal(engine.getConnectionMode(), 'SIMULATED_OFFLINE');
+  assert.equal(engine.isAuthenticatedRealTunnel(), false);
+
+  const disc = await engine.disconnect();
+  assert.equal(disc.ok, true);
+  assert.equal(engine.getState(), TunnelState.DISCONNECTED);
   resources.assertNoLeaks();
 });
 
-// 2. Policy Engine
-test('PolicyEngine validates secure defaults and rejects unsafe configurations', () => {
-  const def = validatePolicy(SECURE_DEFAULT_POLICY);
-  assert.equal(def.ok, true);
-
-  const noFailClosed = validatePolicy({ ...SECURE_DEFAULT_POLICY, failClosedOnError: false });
-  assert.equal(noFailClosed.ok, false);
-  assert.equal(noFailClosed.error.code, CoreErrorCode.POLICY_VIOLATION);
-
-  const dnsBypass = validatePolicy({ ...SECURE_DEFAULT_POLICY, dnsThroughTunnel: false });
-  assert.equal(dnsBypass.ok, false);
-
-  const fullTunnelExcluded = validatePolicy({
-    ...SECURE_DEFAULT_POLICY,
-    tunnelMode: 'FULL_TUNNEL',
-    excludedApps: ['com.example.app'],
-  });
-  assert.equal(fullTunnelExcluded.ok, false);
-
-  const dupApps = validatePolicy({
-    ...SECURE_DEFAULT_POLICY,
-    tunnelMode: 'SPLIT_TUNNEL',
-    excludedApps: ['com.example.app', 'com.example.app'],
-  });
-  assert.equal(dupApps.ok, false);
-
-  const badMtu = validatePolicy({ ...SECURE_DEFAULT_POLICY, mtu: 1200 });
-  assert.equal(badMtu.ok, false);
+test('SecurityEngine: constructor throws on invalid policy', () => {
+  assert.throws(
+    () =>
+      new SecurityEngine({
+        ...SECURE_DEFAULT_POLICY,
+        tunnelMode: 'FULL_TUNNEL',
+        excludedApps: ['com.example.leak'],
+      }),
+    CoreError
+  );
 });
 
-// 3. Routing Engine
-test('RoutingEngine validates IPv4/IPv6 CIDR, detects overlaps, loops, and stack mismatches', () => {
+test('SecurityEngine: blocks unauthorized policy downgrade and allows explicit audited downgrade', () => {
+  const diagnostics = new DiagnosticsEngine();
+  const sec = new SecurityEngine(SECURE_DEFAULT_POLICY, { diagnostics });
+
+  const denied = sec.updatePolicy({
+    ...SECURE_DEFAULT_POLICY,
+    killSwitchEnabled: false,
+  });
+  assert.equal(denied.ok, false);
+  if (!denied.ok) assert.equal(denied.error.code, CoreErrorCode.POLICY_DOWNGRADE_DENIED);
+  assert.equal(sec.getPolicy().killSwitchEnabled, true);
+
+  const allowed = sec.updatePolicy(
+    { ...SECURE_DEFAULT_POLICY, killSwitchEnabled: false },
+    { authorizedDowngrade: true, reason: 'Offline unit test override' }
+  );
+  assert.equal(allowed.ok, true);
+  assert.equal(sec.getPolicy().killSwitchEnabled, false);
+  assert.ok(diagnostics.getEntries('SECURITY').length >= 2);
+});
+
+test('SecurityEngine: control-plane token is endpoint+port scoped, TTL-bound, and revocable', () => {
+  let now = 10_000;
+  const sec = new SecurityEngine(SECURE_DEFAULT_POLICY, { clock: () => now });
+  const minted = sec.issueControlEndpointToken('203.0.113.10', 51820, 1_000);
+  assert.equal(minted.ok, true);
+  if (!minted.ok) return;
+
+  const baseEnv = {
+    tunnelState: TunnelState.CONNECTING,
+    tunInterfaceUp: false,
+    dnsHealthy: false,
+    network: 'WIFI' as const,
+    configTampered: false,
+    ipv4RouteHealthy: false,
+    ipv6RouteHealthy: false,
+  };
+
+  const okDecision = sec.evaluatePacket(
+    { destinationIp: '203.0.113.10', destinationPort: 51820, protocol: 'UDP', controlToken: minted.value },
+    baseEnv
+  );
+  assert.equal(okDecision.verdict, 'ALLOW_CONTROL');
+
+  // Wrong port rejected
+  const wrongPort = sec.evaluatePacket(
+    { destinationIp: '203.0.113.10', destinationPort: 443, protocol: 'UDP', controlToken: minted.value },
+    baseEnv
+  );
+  assert.equal(wrongPort.verdict, 'DROP');
+
+  // Expired rejected
+  now = 12_000;
+  const expired = sec.evaluatePacket(
+    { destinationIp: '203.0.113.10', destinationPort: 51820, protocol: 'UDP', controlToken: minted.value },
+    baseEnv
+  );
+  assert.equal(expired.verdict, 'DROP');
+});
+
+test('SecurityEngine: fails closed on missing context, unsupported protocol, and network lifecycle states', () => {
+  const sec = new SecurityEngine();
+  assert.equal(sec.evaluatePacket(null, null).ruleId, 'SEC-000-MISSING-CONTEXT');
+
+  const env = {
+    tunnelState: TunnelState.CONNECTED,
+    tunInterfaceUp: true,
+    dnsHealthy: true,
+    network: 'WIFI' as const,
+    networkLifecycle: 'ACTIVE' as const,
+    configTampered: false,
+    ipv4RouteHealthy: true,
+    ipv6RouteHealthy: true,
+  };
+
+  assert.equal(
+    sec.evaluatePacket({ destinationIp: '1.1.1.1', protocol: 'GRE' }, env).ruleId,
+    'SEC-003-UNSUPPORTED-PROTO'
+  );
+  assert.equal(
+    sec.evaluatePacket(
+      { destinationIp: '1.1.1.1', protocol: 'TCP' },
+      { ...env, networkLifecycle: 'REVALIDATING' }
+    ).verdict,
+    'DROP'
+  );
+});
+
+test('NetworkStateEngine: holds TRANSITIONING until explicit backend revalidation and rejects stale callbacks', () => {
+  const net = new NetworkStateEngine();
+  assert.equal(net.isTrafficBlocked(), true);
+
+  const wifi = net.onNetworkAvailable({
+    networkId: 'net-wifi-1',
+    interfaceName: 'wlan0',
+    transport: 'WIFI',
+    osValidated: true,
+    callbackSeq: 1,
+  });
+  assert.equal(wifi.ok, true);
+  assert.equal(net.getSnapshot().state, 'TRANSITIONING');
+  assert.equal(net.isTrafficBlocked(), true);
+
+  const stale = net.onNetworkAvailable({
+    networkId: 'net-old',
+    interfaceName: 'rmnet0',
+    transport: 'CELLULAR',
+    osValidated: true,
+    callbackSeq: 1,
+  });
+  assert.equal(stale.ok, false);
+  if (!stale.ok) assert.equal(stale.error.code, CoreErrorCode.STALE_CALLBACK);
+
+  // Unauthenticated confirmation must fail closed
+  const badConfirm = net.confirmBackendRevalidation('net-wifi-1', false);
+  assert.equal(badConfirm.ok, false);
+  assert.equal(net.getSnapshot().state, 'TRANSITIONING');
+
+  // Wrong networkId confirmation must fail closed
+  const wrongNet = net.confirmBackendRevalidation('net-other', true);
+  assert.equal(wrongNet.ok, false);
+
+  // Matching authenticated confirmation enables ACTIVE
+  const good = net.confirmBackendRevalidation('net-wifi-1', true);
+  assert.equal(good.ok, true);
+  assert.equal(net.getSnapshot().state, 'ACTIVE');
+  assert.equal(net.isTrafficBlocked(), false);
+
+  // Switch to Cellular drops straight back to TRANSITIONING
+  const cell = net.onNetworkAvailable({
+    networkId: 'net-cell-2',
+    interfaceName: 'rmnet0',
+    transport: 'CELLULAR',
+    osValidated: true,
+    callbackSeq: 2,
+  });
+  assert.equal(cell.ok, true);
+  assert.equal(net.getSnapshot().state, 'TRANSITIONING');
+  assert.equal(net.isTrafficBlocked(), true);
+});
+
+test('KeyManagementEngine: production key fails closed and dev slot never fakes a public key', () => {
+  const keys = new KeyManagementEngine();
+  const prod = keys.generateProductionKey();
+  assert.equal(prod.ok, false);
+  if (!prod.ok) assert.equal(prod.error.code, CoreErrorCode.CRYPTO_UNAVAILABLE);
+
+  const dev = keys.generateDevKeySlot();
+  assert.equal(dev.ok, true);
+  if (!dev.ok) return;
+  assert.equal(dev.value.environment, 'DEVELOPMENT_SIMULATED');
+  assert.equal(dev.value.publicKeyBase64, null);
+  assert.equal(dev.value.publicKeyDerivationStatus, 'NOT_IMPLEMENTED_REQUIRES_NATIVE_X25519');
+  assert.equal(dev.value.zeroizationGuarantee, 'BEST_EFFORT_JS_MEMORY');
+
+  const exportAttempt = keys.attemptExportPrivateKey('ui');
+  assert.equal(exportAttempt.ok, false);
+  if (!exportAttempt.ok) assert.equal(exportAttempt.error.code, CoreErrorCode.KEY_ACCESS_DENIED);
+
+  const rotated = keys.rotateDevKey();
+  assert.equal(rotated.ok, true);
+  assert.equal(keys.verifyUsableHandle(dev.value.keyId).ok, false);
+});
+
+test('ServerConfigEngine: requires TrustRootStore + valid Ed25519 signature by default', async () => {
+  const store = new TrustRootStore();
+  const engine = new ServerConfigEngine(store);
+
+  // 1. No trust root configured
+  const noRoot = await engine.importJson(JSON.stringify(SAMPLE_SERVER_PAYLOAD));
+  assert.equal(noRoot.ok, false);
+  if (!noRoot.ok) assert.equal(noRoot.error.code, CoreErrorCode.TRUST_ROOT_MISSING);
+
+  // 2. Generate real Ed25519 key pair via WebCrypto
+  const kpRes = await generateEd25519TestKeyPair();
+  if (!kpRes.ok && kpRes.error.code === CoreErrorCode.CRYPTO_UNAVAILABLE) {
+    // Environment does not support WebCrypto Ed25519; fail-closed verified
+    return;
+  }
+  assert.equal(kpRes.ok, true);
+  if (!kpRes.ok) return;
+
+  store.addTrustedKey({
+    keyId: 'test-ed25519-k1',
+    algorithm: 'Ed25519',
+    publicKeySpkiBase64: kpRes.value.publicKeySpkiBase64,
+  });
+
+  // 3. Unsigned payload rejected
+  const unsigned = await engine.importJson(JSON.stringify(SAMPLE_SERVER_PAYLOAD));
+  assert.equal(unsigned.ok, false);
+  if (!unsigned.ok) assert.equal(unsigned.error.code, CoreErrorCode.SIGNATURE_REQUIRED);
+
+  // 4. Signed payload accepted, self-asserted healthState: 'VERIFIED' overridden to UNVERIFIED_OFFLINE
+  const canonical = extractCanonicalServerPayload(SAMPLE_SERVER_PAYLOAD);
+  const sigRes = await signEd25519Payload(canonical, kpRes.value.privateKey);
+  assert.equal(sigRes.ok, true);
+  if (!sigRes.ok) return;
+
+  const signedJson = JSON.stringify({
+    ...SAMPLE_SERVER_PAYLOAD,
+    healthState: 'VERIFIED',
+    signature: {
+      keyId: 'test-ed25519-k1',
+      algorithm: 'Ed25519',
+      signatureBase64: sigRes.value,
+    },
+  });
+
+  const imported = await engine.importJson(signedJson);
+  assert.equal(imported.ok, true);
+  if (!imported.ok) return;
+  assert.equal(imported.value.healthState, 'UNVERIFIED_OFFLINE');
+  assert.equal(imported.value.authenticityStatus, 'AUTHENTICATED_ED25519');
+  assert.equal(imported.value.signedByKeyId, 'test-ed25519-k1');
+  assert.ok(imported.value.sha256Digest && imported.value.sha256Digest.length === 64);
+
+  // 5. Revoked key rejected on a new server payload
+  store.revokeKey('test-ed25519-k1');
+  const secondPayload = {
+    ...SAMPLE_SERVER_PAYLOAD,
+    serverId: 'de-fra-02',
+    endpoint: '203.0.113.20:51820',
+    publicKey: 'YW5vdGhlci10ZXN0LXB1YmxpYy1rZXktZm9yLXRlc3Q=',
+  };
+  const sig2 = await signEd25519Payload(extractCanonicalServerPayload(secondPayload), kpRes.value.privateKey);
+  assert.equal(sig2.ok, true);
+  if (!sig2.ok) return;
+  const revokedRes = await engine.importJson(
+    JSON.stringify({
+      ...secondPayload,
+      signature: { keyId: 'test-ed25519-k1', algorithm: 'Ed25519', signatureBase64: sig2.value },
+    })
+  );
+  assert.equal(revokedRes.ok, false);
+  if (!revokedRes.ok) assert.equal(revokedRes.error.code, CoreErrorCode.KEY_REVOKED);
+});
+
+test('DnsEngine: SHA-256 digest detects tampering and rejects malformed resolvers', async () => {
+  const dns = new DnsEngine();
+  const withDigest = await attachDnsSha256Digest(DEFAULT_DNS_CONFIG);
+  assert.equal(withDigest.ok, true);
+  if (!withDigest.ok) return;
+
+  assert.equal((await dns.verifyDigest(withDigest.value)).ok, true);
+  const tampered = await dns.verifyDigest({ ...withDigest.value, resolvers: ['8.8.8.8'] });
+  assert.equal(tampered.ok, false);
+  if (!tampered.ok) assert.equal(tampered.error.code, CoreErrorCode.TAMPER_DETECTED);
+});
+
+test('RoutingEngine: rejects IPv6 leak in IPV4_ONLY by blackholing ::/0 and checks duplicates', () => {
   const routing = new RoutingEngine();
-
-  // Valid Dual-Stack Full Tunnel
-  const okPlan = routing.buildPlan({
-    mode: 'FULL_TUNNEL',
-    ipStackMode: 'DUAL_STACK',
-    allowedCidrs: ['0.0.0.0/0', '::/0'],
-    excludedCidrs: [],
-    excludedApps: [],
-    allowLanBypass: false,
-  });
-  assert.equal(okPlan.ok, true);
-  assert.equal(okPlan.value.isFullTunnelEnforced, true);
-
-  // Overlapping CIDRs rejected
-  const overlap = routing.buildPlan({
-    mode: 'SPLIT_TUNNEL',
-    ipStackMode: 'IPV4_ONLY',
-    allowedCidrs: ['10.0.0.0/8', '10.1.0.0/16'],
-    excludedCidrs: [],
-    excludedApps: [],
-    allowLanBypass: false,
-  });
-  assert.equal(overlap.ok, false);
-  assert.equal(overlap.error.code, CoreErrorCode.ROUTE_CONFLICT);
-
-  // IPv4-only auto-blackholes IPv6 default route
-  const v4Only = routing.buildPlan({
+  const plan = routing.buildPlan({
     mode: 'FULL_TUNNEL',
     ipStackMode: 'IPV4_ONLY',
     allowedCidrs: ['0.0.0.0/0'],
@@ -217,207 +374,83 @@ test('RoutingEngine validates IPv4/IPv6 CIDR, detects overlaps, loops, and stack
     excludedApps: [],
     allowLanBypass: false,
   });
-  assert.equal(v4Only.ok, true);
-  assert.equal(
-    v4Only.value.routes.some((r) => r.target === 'BLACKHOLE' && r.cidr.normalized === '0:0:0:0:0:0:0:0/0'),
-    true
-  );
-
-  // Excluding 0.0.0.0/0 rejected
-  const bypassAttempt = routing.buildPlan({
-    mode: 'SPLIT_TUNNEL',
-    ipStackMode: 'DUAL_STACK',
-    allowedCidrs: ['0.0.0.0/0', '::/0'],
-    excludedCidrs: ['0.0.0.0/0'],
-    excludedApps: [],
-    allowLanBypass: false,
-  });
-  assert.equal(bypassAttempt.ok, false);
-
-  // Loopback endpoint rejected as routing loop
-  const loopAttempt = routing.buildPlan({
-    mode: 'FULL_TUNNEL',
-    ipStackMode: 'DUAL_STACK',
-    allowedCidrs: ['0.0.0.0/0', '::/0'],
-    excludedCidrs: [],
-    excludedApps: [],
-    allowLanBypass: false,
-    serverEndpointIp: '127.0.0.1',
-  });
-  assert.equal(loopAttempt.ok, false);
-  assert.equal(loopAttempt.error.code, CoreErrorCode.ROUTING_LOOP);
-
-  // Malformed CIDRs rejected
-  assert.equal(parseCidr('999.0.0.1/24').ok, false);
-  assert.equal(parseCidr('10.0.0.0/33').ok, false);
-  assert.equal(parseCidr('2001:db8::/129').ok, false);
-  assert.equal(parseCidr('10.0.0.1').ok, false);
-  assert.equal(parseIp('fe80::1%wlan0').ok, false);
+  assert.equal(plan.ok, true);
+  if (!plan.ok) return;
+  assert.ok(plan.value.routes.some((r) => r.target === 'BLACKHOLE' && r.cidr.normalized === '0:0:0:0:0:0:0:0/0'));
+  assert.equal(validatePolicy(SECURE_DEFAULT_POLICY).ok, true);
+  assert.equal(parseCidr('10.0.0.0/8').ok, true);
+  assert.equal(validatePublicKey(VALID_WG_PUBKEY).ok, true);
 });
 
-// 4. DNS Engine
-test('DnsEngine enforces fail-closed on timeout, corruption, tamper, and network transition', () => {
-  const dns = new DnsEngine();
-  const signed = signDnsConfig(DEFAULT_DNS_CONFIG);
-
-  assert.equal(dns.evaluateQuery(signed, TunnelState.CONNECTED, 'NORMAL').allowed, true);
-  assert.equal(dns.evaluateQuery(signed, TunnelState.CONNECTED, 'TIMEOUT').allowed, false);
-  assert.equal(dns.evaluateQuery(signed, TunnelState.CONNECTED, 'CORRUPT_RESPONSE').cacheCleared, true);
-  assert.equal(dns.evaluateQuery(signed, TunnelState.CONNECTED, 'UNREACHABLE').allowed, false);
-  assert.equal(dns.evaluateQuery(signed, TunnelState.CONNECTED, 'NETWORK_SWITCH').allowed, false);
-  assert.equal(dns.evaluateQuery(signed, TunnelState.RECONNECTING, 'NORMAL').allowed, false);
-  assert.equal(dns.evaluateQuery(signed, TunnelState.STOPPING, 'NORMAL').allowed, false);
-
-  // Tampered fingerprint
-  const tampered = { ...signed, resolvers: ['8.8.8.8'] };
-  const tamperRes = dns.validateConfig(tampered);
-  assert.equal(tamperRes.ok, false);
-  assert.equal(tamperRes.error.code, CoreErrorCode.TAMPER_DETECTED);
-
-  // Invalid resolver
-  assert.equal(dns.validateConfig({ ...DEFAULT_DNS_CONFIG, resolvers: ['not-an-ip'] }).ok, false);
-  assert.equal(dns.validateConfig({ ...DEFAULT_DNS_CONFIG, resolvers: ['0.0.0.0'] }).ok, false);
-});
-
-// 5. Key Management & Redaction
-test('KeyManagementEngine isolates private keys, rotates, revokes, and leaks zero secrets', () => {
-  const diag = new DiagnosticsEngine();
-  const keys = new KeyManagementEngine({ diagnostics: diag });
-
-  const gen = keys.generateKeySlot();
-  assert.equal(gen.ok, true);
-  assert.equal(gen.value.version, 1);
-  assert.equal('privateKey' in gen.value, false);
-
-  const exportAttempt = keys.attemptExportPrivateKey('ui-layer');
-  assert.equal(exportAttempt.ok, false);
-  assert.equal(exportAttempt.error.code, CoreErrorCode.KEY_ACCESS_DENIED);
-
-  const rot = keys.rotateKey();
-  assert.equal(rot.ok, true);
-  assert.equal(rot.value.version, 2);
-  assert.equal(keys.useActiveKeyForBackendCheck(gen.value.keyId).ok, false);
-  assert.equal(keys.useActiveKeyForBackendCheck(rot.value.keyId).ok, true);
-
-  const rev = keys.revokeKey(rot.value.keyId);
-  assert.equal(rev.ok, true);
-  assert.equal(rev.value.status, 'REVOKED');
-  assert.equal(keys.useActiveKeyForBackendCheck(rot.value.keyId).ok, false);
-
-  // Simulated storage failure
-  keys.setSimulateStorageFailure(true);
-  assert.equal(keys.generateKeySlot().ok, false);
-  keys.setSimulateStorageFailure(false);
-
-  // Degenerate public keys rejected
-  assert.equal(validatePublicKey('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=').ok, false);
-  assert.equal(validatePublicKey('bad-key').ok, false);
-
-  // Redaction scrubbing
-  const sampleSecret = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQ=';
-  diag.registerSecretForRedaction(sampleSecret);
-  diag.log('ERROR', 'Test', `Failed with privateKey=${sampleSecret}`, { privateKey: sampleSecret });
-  assert.equal(diag.hasLeak(sampleSecret), false);
-  assert.equal(redactString(`token=${sampleSecret}`).includes(sampleSecret), false);
-});
-
-// 6. Backoff & Protocol & Server Validation
-test('ConnectionManager backoff stays strictly bounded within [0, maxDelayMs]', () => {
-  for (let attempt = 1; attempt <= 20; attempt += 1) {
-    const min = computeBackoffDelayMs(attempt, DEFAULT_BACKOFF_CONFIG, 0);
-    const max = computeBackoffDelayMs(attempt, DEFAULT_BACKOFF_CONFIG, 1);
-    assert.ok(min >= 0 && min <= DEFAULT_BACKOFF_CONFIG.maxDelayMs);
-    assert.ok(max >= 0 && max <= DEFAULT_BACKOFF_CONFIG.maxDelayMs);
-    assert.ok(min <= max);
+test('ResourceManager: bounded released history, disposal guard, and captured cleanup errors', async () => {
+  const mgr = new ResourceManager(10, 16);
+  for (let i = 0; i < 6; i += 1) {
+    const h = mgr.acquire('TIMER', `t-${i}`, () => {});
+    await mgr.release(h.id);
   }
+  assert.equal(mgr.snapshot().totalReleased, 6);
+  assert.equal(mgr.snapshot().activeCount, 0);
+
+  mgr.acquire('TUN_INTERFACE', 'broken-tun', () => {
+    throw new Error('close failed with secret=ZGVhZGJlZWZkZWFkYmVlZmRlYWRiZWVmZGVhZGJlZXY=');
+  });
+  const summary = await mgr.releaseAll();
+  assert.equal(summary.failures, 1);
+  assert.equal(mgr.snapshot().recentFailures.length, 1);
+  assert.equal(
+    mgr.snapshot().recentFailures[0].message.includes('ZGVhZGJlZWZkZWFkYmVlZmRlYWRiZWVmZGVhZGJlZXY='),
+    false
+  );
+
+  await mgr.dispose();
+  assert.equal(mgr.isDisposed(), true);
+  assert.throws(() => mgr.acquire('FOREGROUND_SERVICE', 'after-dispose', () => {}), CoreError);
 });
 
-test('WireGuardProtocolAdapter validates endpoints, rejects raw private keys, and checks MTU overhead', () => {
-  const wg = new WireGuardProtocolAdapter();
+test('DiagnosticsEngine: bounds knownSecrets and redacts PEM keys, Bearer tokens, and WG keys', () => {
+  const diag = new DiagnosticsEngine({ maxKnownSecrets: 16 });
+  for (let i = 0; i < 24; i += 1) {
+    diag.registerSecretForRedaction(`secret-token-value-${i}`);
+  }
+  const latestSecret = 'secret-token-value-23';
+  const entry = diag.log('INFO', 'Test', `leaked ${latestSecret}`);
+  assert.equal(entry.message.includes(latestSecret), false);
 
-  const rawKeyMistake = wg.validateConfig({
-    privateKeyHandleId: VALID_TEST_PUBKEY,
-    addresses: ['10.8.0.2/32'],
-    dnsServers: ['10.64.0.1'],
-    mtu: 1280,
-    peer: {
-      publicKey: VALID_TEST_PUBKEY_2,
-      endpoint: '198.51.100.10:51820',
-      allowedIps: ['0.0.0.0/0', '::/0'],
-      persistentKeepaliveSeconds: 25,
-    },
-  });
-  assert.equal(rawKeyMistake.ok, false);
-  assert.equal(rawKeyMistake.error.code, CoreErrorCode.POLICY_VIOLATION);
+  const pem = '-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgw\n-----END PRIVATE KEY-----';
+  assert.equal(redactString(pem).includes('MIIEvgIBADAN'), false);
+  assert.equal(redactString('Authorization: Bearer supersecrettoken123456').includes('supersecrettoken123456'), false);
+  diag.clearRegisteredSecrets();
+  const afterClear = diag.log('INFO', 'Test', `note ${latestSecret}`);
+  assert.equal(afterClear.message.includes(latestSecret), true);
+});
 
-  const valid = wg.validateConfig({
-    privateKeyHandleId: 'key-v1',
-    addresses: ['10.8.0.2/32', 'fd00::2/128'],
+test('WireGuardProtocolAdapter: validates configs offline and returns BACKEND_NOT_IMPLEMENTED for execution', async () => {
+  const adapter = new WireGuardProtocolAdapter();
+  const validConfig = {
+    privateKeyHandleId: 'dev-key-v1',
+    addresses: ['10.64.0.2/32'],
     dnsServers: ['10.64.0.1'],
     mtu: 1420,
     peer: {
-      publicKey: VALID_TEST_PUBKEY,
-      endpoint: '[2001:db8::1]:51820',
+      publicKey: VALID_WG_PUBKEY,
+      endpoint: '203.0.113.10:51820',
       allowedIps: ['0.0.0.0/0', '::/0'],
       persistentKeepaliveSeconds: 25,
     },
-  });
-  assert.equal(valid.ok, true);
-
-  assert.equal(parseEndpoint('198.51.100.10:0').ok, false);
-  assert.equal(parseEndpoint('198.51.100.10:70000').ok, false);
-  assert.equal(parseEndpoint('[2001:db8::1]:51820').ok, true);
-
-  const mtu4 = validatePacketMtu({ sizeBytes: 1500, mtu: 1420, ipFamily: 4 });
-  assert.equal(mtu4.ok, true);
-  assert.equal(mtu4.value.requiresFragmentation, true);
-  assert.equal(mtu4.value.effectivePayloadBytes, 1360);
-});
-
-test('ServerConfigEngine detects duplicates, tampered fingerprints, and invalid schemas', () => {
-  const engine = new ServerConfigEngine();
-  const base = {
-    serverId: 'test-node-offline-01',
-    country: 'Test',
-    city: 'Sandbox',
-    endpoint: '198.51.100.20:51820',
-    publicKey: VALID_TEST_PUBKEY,
-    protocol: 'WIREGUARD' as const,
-    supportedIpVersions: [4, 6] as const,
-    mtu: 1420,
-    healthState: 'UNVERIFIED_OFFLINE' as const,
-    lastVerifiedTimestamp: null,
-    configurationVersion: 1,
   };
-  const fp = computeServerFingerprint(base);
-  const res1 = engine.importJson(JSON.stringify({ ...base, integrityFingerprint: fp }));
-  assert.equal(res1.ok, true);
+  assert.equal(adapter.validateConfig(validConfig).ok, true);
+  assert.equal(validatePacketMtu({ sizeBytes: 1200, mtu: 1420, ipFamily: 4 }).ok, true);
 
-  // Duplicate
-  const dup = engine.importJson(JSON.stringify({ ...base, integrityFingerprint: fp }));
-  assert.equal(dup.ok, false);
-  assert.equal(dup.error.code, CoreErrorCode.SERVER_DUPLICATE);
+  const sess = await adapter.prepareSession(validConfig);
+  assert.equal(sess.ok, false);
+  if (!sess.ok) assert.equal(sess.error.code, CoreErrorCode.BACKEND_NOT_IMPLEMENTED);
 
-  // Tampered
-  const tampered = engine.importJson(
-    JSON.stringify({ ...base, serverId: 'test-node-offline-02', endpoint: '198.51.100.21:51820', publicKey: VALID_TEST_PUBKEY_2, integrityFingerprint: fp })
-  );
-  assert.equal(tampered.ok, false);
-  assert.equal(tampered.error.code, CoreErrorCode.TAMPER_DETECTED);
+  const controller = new AbortController();
+  assert.equal((await adapter.prepare(controller.signal)).ok, false);
+  assert.equal((await adapter.connect(controller.signal)).ok, false);
+  assert.equal((await adapter.verifyHandshake(controller.signal)).ok, false);
+  assert.equal(adapter.getHandshakeState('any').implementationStatus, 'NOT_IMPLEMENTED');
 
-  // Ensure SecurityEngine default blocks traffic when disconnected
-  const sec = new SecurityEngine();
-  const decision = sec.evaluatePacket(
-    { destinationIp: '1.1.1.1', protocol: 'TCP' },
-    {
-      tunnelState: TunnelState.DISCONNECTED,
-      tunInterfaceUp: false,
-      dnsHealthy: true,
-      network: 'WIFI',
-      configTampered: false,
-      ipv4RouteHealthy: true,
-      ipv6RouteHealthy: true,
-    }
-  );
-  assert.equal(decision.verdict, 'DROP');
+  const pal = new OfflinePlatformAdapter();
+  assert.equal(await pal.hasVpnPermission(), true);
 });

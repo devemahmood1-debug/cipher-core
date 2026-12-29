@@ -19,6 +19,7 @@ import {
   KeyManagementEngine,
   ResourceManager,
   ServerConfigEngine,
+  TrustRootStore,
   TunnelEngine,
 } from '../core';
 import { COPY, Lang, ViewId } from './lib/i18n';
@@ -45,17 +46,27 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [liveChecks, setLiveChecks] = useState<LiveCheckResult[] | null>(null);
   const [runningSuite, setRunningSuite] = useState(false);
+  const [allowSimInLab, setAllowSimInLab] = useState(false);
   const [, setTick] = useState(0);
 
-  // Real core engine instances kept strictly separate from React rendering
-  const core = useMemo(() => {
+  // Core engine instances kept strictly decoupled from React rendering.
+  // TunnelEngine rebuilds cleanly when the user toggles explicit simulation opt-in.
+  const sharedCore = useMemo(() => {
     const diagnostics = new DiagnosticsEngine();
     const resources = new ResourceManager();
-    const tunnel = new TunnelEngine({ diagnostics, resources });
     const keys = new KeyManagementEngine({ diagnostics });
-    const servers = new ServerConfigEngine();
-    return { diagnostics, resources, tunnel, keys, servers };
+    const trustStore = new TrustRootStore();
+    const servers = new ServerConfigEngine(trustStore);
+    return { diagnostics, resources, keys, trustStore, servers };
   }, []);
+
+  const tunnelEngine = useMemo(() => {
+    return new TunnelEngine({
+      diagnostics: sharedCore.diagnostics,
+      resources: sharedCore.resources,
+      allowSimulatedBackend: allowSimInLab,
+    });
+  }, [sharedCore, allowSimInLab]);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -73,9 +84,9 @@ export default function App() {
   };
 
   const t = COPY[lang];
-  const tunnelState = core.tunnel.getState();
-  const activeResources = core.resources.snapshot().activeCount;
-  const history = core.tunnel.getHistory();
+  const tunnelState = tunnelEngine.getState();
+  const activeResources = sharedCore.resources.snapshot().activeCount;
+  const history = tunnelEngine.getHistory();
 
   const renderNav = (onSelect?: () => void) => (
     <nav className="flex flex-col gap-1" aria-label={lang === 'ar' ? 'التنقل الرئيسي' : 'Primary navigation'}>
@@ -125,8 +136,14 @@ export default function App() {
             <span className="font-mono text-slate-800" dir="ltr">Offline</span>
           </div>
           <div className="flex items-center justify-between">
-            <span>{lang === 'ar' ? 'النفق' : 'Tunnel'}</span>
+            <span>{lang === 'ar' ? 'حالة النفق' : 'Tunnel'}</span>
             <span className="font-mono text-slate-800" dir="ltr">{tunnelState}</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>{lang === 'ar' ? 'نفق حقيقي؟' : 'Real Tunnel?'}</span>
+            <span className="font-mono text-amber-700" dir="ltr">
+              {tunnelEngine.isAuthenticatedRealTunnel() ? 'YES' : 'NO'}
+            </span>
           </div>
         </div>
       </aside>
@@ -163,7 +180,6 @@ export default function App() {
 
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar (Clean 3-Zone) */}
         <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -198,7 +214,6 @@ export default function App() {
           </div>
         </header>
 
-        {/* Active View */}
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-7">
           {activeView === 'overview' && (
             <OverviewView
@@ -213,10 +228,15 @@ export default function App() {
           {activeView === 'tunnel' && (
             <TunnelLabView
               lang={lang}
-              tunnelEngine={core.tunnel}
-              resourceManager={core.resources}
+              tunnelEngine={tunnelEngine}
+              resourceManager={sharedCore.resources}
               tunnelState={tunnelState}
               history={history}
+              allowSimInLab={allowSimInLab}
+              onToggleAllowSim={(next) => {
+                void sharedCore.resources.releaseAll();
+                setAllowSimInLab(next);
+              }}
               onRefresh={refreshCore}
             />
           )}
@@ -229,9 +249,10 @@ export default function App() {
           {activeView === 'keys' && (
             <KeysProtocolView
               lang={lang}
-              keyEngine={core.keys}
-              diagnostics={core.diagnostics}
-              serverEngine={core.servers}
+              keyEngine={sharedCore.keys}
+              diagnostics={sharedCore.diagnostics}
+              trustStore={sharedCore.trustStore}
+              serverEngine={sharedCore.servers}
             />
           )}
           {activeView === 'verification' && (

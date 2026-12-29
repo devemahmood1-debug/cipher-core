@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   DEFAULT_DNS_CONFIG,
   DnsEngine,
@@ -7,7 +7,7 @@ import {
   RoutingEngine,
   TunnelMode,
   TunnelState,
-  signDnsConfig,
+  attachDnsSha256Digest,
 } from '../../core';
 import { Lang } from '../lib/i18n';
 
@@ -19,7 +19,6 @@ interface RoutingDnsLabViewProps {
 export function RoutingDnsLabView({ lang, tunnelState }: RoutingDnsLabViewProps) {
   const isAr = lang === 'ar';
 
-  // Routing inputs
   const [mode, setMode] = useState<TunnelMode>('FULL_TUNNEL');
   const [ipStackMode, setIpStackMode] = useState<IpStackMode>('DUAL_STACK');
   const [allowedText, setAllowedText] = useState('0.0.0.0/0\n::/0');
@@ -28,13 +27,13 @@ export function RoutingDnsLabView({ lang, tunnelState }: RoutingDnsLabViewProps)
   const [allowLanBypass, setAllowLanBypass] = useState(false);
   const [endpointIp, setEndpointIp] = useState('198.51.100.10');
 
-  // DNS inputs
   const [resolversText, setResolversText] = useState(DEFAULT_DNS_CONFIG.resolvers.join('\n'));
   const [dnsThroughTunnel, setDnsThroughTunnel] = useState(true);
   const [dnsEvent, setDnsEvent] = useState<DnsEventType>('NORMAL');
   const [dnsTunnelState, setDnsTunnelState] = useState<TunnelState>(
     tunnelState === TunnelState.DISCONNECTED ? TunnelState.CONNECTED : tunnelState
   );
+  const [sha256Preview, setSha256Preview] = useState<string>('');
 
   const routingResult = useMemo(() => {
     const engine = new RoutingEngine();
@@ -55,39 +54,51 @@ export function RoutingDnsLabView({ lang, tunnelState }: RoutingDnsLabViewProps)
     });
   }, [mode, ipStackMode, allowedText, excludedText, excludedAppsText, allowLanBypass, endpointIp]);
 
-  const dnsResult = useMemo(() => {
-    const engine = new DnsEngine();
+  const dnsConfig = useMemo(() => {
     const resolvers = resolversText
       .split(/[\n,]/)
       .map((s) => s.trim())
       .filter(Boolean);
-
-    const cfg = signDnsConfig({
+    return {
       resolvers,
       dnsThroughTunnel,
       timeoutMs: 2500,
       cacheTtlSeconds: 60,
       strictDropOnFailure: true,
       allowIpv6Resolvers: true,
+    };
+  }, [resolversText, dnsThroughTunnel]);
+
+  useEffect(() => {
+    let active = true;
+    void attachDnsSha256Digest(dnsConfig).then((res) => {
+      if (!active) return;
+      setSha256Preview(res.ok && res.value.sha256Digest ? res.value.sha256Digest : 'UNAVAILABLE');
     });
-    return engine.evaluateQuery(cfg, dnsTunnelState, dnsEvent);
-  }, [resolversText, dnsThroughTunnel, dnsTunnelState, dnsEvent]);
+    return () => {
+      active = false;
+    };
+  }, [dnsConfig]);
+
+  const dnsResult = useMemo(() => {
+    const engine = new DnsEngine();
+    return engine.evaluateQuery(dnsConfig, dnsTunnelState, dnsEvent);
+  }, [dnsConfig, dnsTunnelState, dnsEvent]);
 
   return (
     <div className="space-y-6">
       <div className="pb-4 border-b border-slate-200">
         <h1 className="text-xl font-semibold text-slate-900">
-          {isAr ? 'مدقق التوجيه (IPv4/IPv6 CIDR) ومحرك DNS' : 'Routing Engine (BigInt CIDR) & DNS Validator'}
+          {isAr ? 'مدقق التوجيه (IPv4/IPv6 CIDR) ومحرك DNS (SHA-256)' : 'Routing Engine (BigInt CIDR) & DNS Validator'}
         </h1>
         <p className="text-sm text-slate-600 mt-1">
           {isAr
-            ? 'يكشف تداخل CIDR، حلقات التوجيه، تضارب Full/Split Tunnel، ويفشل بشكل مغلق عند أخطاء DNS.'
-            : 'Detects CIDR overlaps, routing loops, Full/Split policy conflicts, and fail-closed DNS faults.'}
+            ? 'يكشف تداخل CIDR، حلقات التوجيه، تضارب Full/Split Tunnel، ويستخدم بصمة SHA-256 القياسية لسلامة DNS.'
+            : 'Detects CIDR overlaps, routing loops, Full/Split conflicts, and computes WebCrypto SHA-256 integrity digests for DNS.'}
         </p>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Routing Panel */}
         <section className="xl:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-900">
@@ -215,7 +226,6 @@ export function RoutingDnsLabView({ lang, tunnelState }: RoutingDnsLabViewProps)
             </label>
           </div>
 
-          {/* Result */}
           {!routingResult.ok ? (
             <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs font-mono text-red-800" dir="ltr">
               [{routingResult.error.code}] {routingResult.error.message}
@@ -262,7 +272,6 @@ export function RoutingDnsLabView({ lang, tunnelState }: RoutingDnsLabViewProps)
           )}
         </section>
 
-        {/* DNS Panel */}
         <section className="xl:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <h2 className="text-sm font-semibold text-slate-900">
             {isAr ? 'محرك DNS (DnsEngine)' : 'DNS Policy Engine'}
@@ -294,7 +303,7 @@ export function RoutingDnsLabView({ lang, tunnelState }: RoutingDnsLabViewProps)
               >
                 <option value={TunnelState.CONNECTED}>CONNECTED</option>
                 <option value={TunnelState.RECONNECTING}>RECONNECTING</option>
-                <option value={TunnelState.STOPPING}>STOPPING</option>
+                <option value={TunnelState.DISCONNECTING}>DISCONNECTING</option>
                 <option value={TunnelState.DISCONNECTED}>DISCONNECTED</option>
               </select>
             </div>
@@ -328,6 +337,10 @@ export function RoutingDnsLabView({ lang, tunnelState }: RoutingDnsLabViewProps)
             />
             <span>dnsThroughTunnel</span>
           </label>
+
+          <p className="text-[11px] font-mono text-slate-500 truncate" dir="ltr">
+            SHA-256: {sha256Preview}
+          </p>
 
           <div
             className={`p-4 rounded-lg border space-y-1.5 ${

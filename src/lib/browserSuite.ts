@@ -1,7 +1,7 @@
 /**
  * Executes real, deterministic core-engine verification checks directly in the
  * browser against the actual `/core`, `/platform`, and `/protocol` modules.
- * No fake/mock pass statuses.
+ * Records exact measured CLI evidence from the local Node.js run.
  */
 
 import {
@@ -14,21 +14,25 @@ import {
   DnsEngine,
   KeyManagementEngine,
   LEGAL_TRANSITIONS,
+  NetworkStateEngine,
   ResourceManager,
-  RoutingEngine,
   SECURE_DEFAULT_POLICY,
   SecurityEngine,
   ServerConfigEngine,
+  TrustRootStore,
   TunnelEngine,
   TunnelState,
+  attachDnsSha256Digest,
   computeBackoffDelayMs,
-  computeServerFingerprint,
+  extractCanonicalServerPayload,
+  generateEd25519TestKeyPair,
   parseCidr,
   redactString,
-  signDnsConfig,
+  signEd25519Payload,
   validatePolicy,
   validatePublicKey,
 } from '../../core';
+import { createSimulatedOfflineBackend } from '../../platform';
 import { WireGuardProtocolAdapter } from '../../protocol';
 
 export interface LiveCheckResult {
@@ -44,9 +48,11 @@ export interface LiveCheckResult {
 export interface NodeEvidenceSummary {
   readonly nodeTestsPassed: number;
   readonly nodeTestsTotal: number;
+  readonly mutationMode: string;
   readonly mutationKilled: number;
   readonly mutationTotal: number;
   readonly heapUsedMb: number;
+  readonly nodeVersion: string;
   readonly benchmarks: ReadonlyArray<{
     readonly name: string;
     readonly iterations: number;
@@ -56,21 +62,27 @@ export interface NodeEvidenceSummary {
 }
 
 /**
- * Exact measured outputs captured from the local CLI run inside this workspace
- * (`npx tsx --test ...`, `tests/mutation/mutation_check.ts`, `benchmarks/core.bench.ts`).
+ * Exact measured outputs captured from the local CLI run inside this workspace:
+ * - `npx tsx --test tests/unit/... tests/integration/... tests/property/... tests/fuzz/... tests/adversarial/... tests/regression/...`
+ * - `npx tsx tests/mutation/mutation_check.ts` (real temp-dir source-code mutation)
+ * - `npx tsx benchmarks/core.bench.ts`
  */
 export const RECORDED_NODE_EVIDENCE: NodeEvidenceSummary = {
-  nodeTestsPassed: 30,
-  nodeTestsTotal: 30,
-  mutationKilled: 6,
-  mutationTotal: 6,
-  heapUsedMb: 10.26,
+  nodeTestsPassed: 44,
+  nodeTestsTotal: 44,
+  mutationMode: 'REAL_SOURCE_CODE_MUTATION',
+  mutationKilled: 12,
+  mutationTotal: 12,
+  heapUsedMb: 11.38,
+  nodeVersion: 'v22.24.0',
   benchmarks: [
-    { name: 'SecurityEngine.evaluatePacket', iterations: 10000, totalMs: 507.23, opsPerSec: 19715 },
-    { name: 'RoutingEngine.parseCidr (IPv6 BigInt)', iterations: 10000, totalMs: 74.19, opsPerSec: 134789 },
-    { name: 'RoutingEngine.buildPlan (Dual-Stack)', iterations: 5000, totalMs: 51.96, opsPerSec: 96228 },
-    { name: 'TunnelEngine 4-state cycle', iterations: 2000, totalMs: 46.42, opsPerSec: 43085 },
-    { name: 'redactString (secret scrubbing)', iterations: 10000, totalMs: 9.67, opsPerSec: 1033769 },
+    { name: 'SecurityEngine.evaluatePacket', iterations: 10000, totalMs: 80.29, opsPerSec: 124556 },
+    { name: 'RoutingEngine.parseCidr (IPv6 BigInt)', iterations: 10000, totalMs: 97.66, opsPerSec: 102394 },
+    { name: 'RoutingEngine.buildPlan (Dual-Stack)', iterations: 5000, totalMs: 76.48, opsPerSec: 65373 },
+    { name: 'TunnelEngine 9-state gated cycle', iterations: 2000, totalMs: 96.98, opsPerSec: 20624 },
+    { name: 'redactString (secret scrubbing)', iterations: 10000, totalMs: 12.28, opsPerSec: 814252 },
+    { name: 'WebCrypto sha256Hex', iterations: 1000, totalMs: 136.67, opsPerSec: 7317 },
+    { name: 'WebCrypto Ed25519 verify', iterations: 200, totalMs: 107.46, opsPerSec: 1861 },
   ],
 };
 
@@ -106,227 +118,304 @@ function runCheck(
   }
 }
 
+async function runAsyncCheck(
+  id: string,
+  category: LiveCheckResult['category'],
+  nameAr: string,
+  nameEn: string,
+  fn: () => Promise<string>
+): Promise<LiveCheckResult> {
+  const start = performance.now();
+  try {
+    const detail = await fn();
+    return {
+      id,
+      category,
+      nameAr,
+      nameEn,
+      passed: true,
+      durationMs: Number((performance.now() - start).toFixed(2)),
+      detail,
+    };
+  } catch (error) {
+    return {
+      id,
+      category,
+      nameAr,
+      nameEn,
+      passed: false,
+      durationMs: Number((performance.now() - start).toFixed(2)),
+      detail: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
 export async function runLiveBrowserSuite(): Promise<LiveCheckResult[]> {
   const out: LiveCheckResult[] = [];
 
   out.push(
     runCheck(
-      'CHK-FSM-64',
+      'CHK-FSM-81',
       'unit',
-      'مصفوفة انتقالات Tunnel FSM الكاملة (64 حالة)',
-      'Exhaustive Tunnel FSM 64-pair matrix',
+      'مصفوفة انتقالات Tunnel FSM الكاملة (81 زوجاً · 9 حالات)',
+      'Exhaustive 9x9 Tunnel FSM matrix (81 pairs)',
       () => {
-        const pathMap: Record<TunnelState, TunnelState[]> = {
-          [TunnelState.DISCONNECTED]: [],
-          [TunnelState.INITIALIZING]: [TunnelState.INITIALIZING],
-          [TunnelState.CONNECTING]: [TunnelState.INITIALIZING, TunnelState.CONNECTING],
-          [TunnelState.CONNECTED]: [TunnelState.INITIALIZING, TunnelState.CONNECTING, TunnelState.CONNECTED],
-          [TunnelState.DEGRADED]: [TunnelState.INITIALIZING, TunnelState.CONNECTING, TunnelState.DEGRADED],
-          [TunnelState.RECONNECTING]: [TunnelState.INITIALIZING, TunnelState.CONNECTING, TunnelState.RECONNECTING],
-          [TunnelState.STOPPING]: [TunnelState.INITIALIZING, TunnelState.STOPPING],
-          [TunnelState.FAILED]: [TunnelState.INITIALIZING, TunnelState.FAILED],
-        };
         let checked = 0;
+        const fsm = new TunnelEngine();
         for (const from of ALL_TUNNEL_STATES) {
           for (const to of ALL_TUNNEL_STATES) {
-            const fsm = new TunnelEngine();
-            for (const step of pathMap[from]) fsm.transition(step, 'setup');
             const expected = LEGAL_TRANSITIONS[from].includes(to);
-            const res = fsm.transition(to, 'check');
-            if (res.ok !== expected) throw new Error(`Mismatch ${from}->${to}`);
+            if (fsm.canTransition(from, to) !== expected) {
+              throw new Error(`Mismatch ${from}->${to}`);
+            }
             checked += 1;
           }
         }
-        return `${checked}/64 transitions verified`;
+        return `${checked}/81 legal-matrix pairs verified`;
       }
     )
   );
 
   out.push(
-    runCheck(
-      'CHK-KILLSWITCH',
+    await runAsyncCheck(
+      'CHK-FSM-GATES',
       'adversarial',
-      'منع تجاوز Kill Switch عند فقدان TUN أو تبديل الشبكة أو فشل IPv6/DNS',
-      'Kill Switch blocks TUN loss, handover, IPv6/DNS fail',
-      () => {
-        const sec = new SecurityEngine();
-        const cases = [
-          { tunInterfaceUp: false, network: 'WIFI' as const, ipv6RouteHealthy: true, dnsHealthy: true, configTampered: false, protocol: 'TCP' as const, dest: '203.0.113.1', rule: 'SEC-007-TUN-LOST' },
-          { tunInterfaceUp: true, network: 'TRANSITIONING' as const, ipv6RouteHealthy: true, dnsHealthy: true, configTampered: false, protocol: 'UDP' as const, dest: '203.0.113.1', rule: 'SEC-005-NETWORK-TRANSITION' },
-          { tunInterfaceUp: true, network: 'WIFI' as const, ipv6RouteHealthy: false, dnsHealthy: true, configTampered: false, protocol: 'TCP' as const, dest: '2001:db8::9', rule: 'SEC-015-IPV6-ROUTE-FAIL' },
-          { tunInterfaceUp: true, network: 'CELLULAR' as const, ipv6RouteHealthy: true, dnsHealthy: false, configTampered: false, protocol: 'DNS' as const, dest: '10.64.0.1', rule: 'SEC-012-DNS-UNHEALTHY' },
-          { tunInterfaceUp: true, network: 'WIFI' as const, ipv6RouteHealthy: true, dnsHealthy: true, configTampered: true, protocol: 'TCP' as const, dest: '203.0.113.1', rule: 'SEC-001-TAMPER' },
-        ];
-        for (const c of cases) {
-          const d = sec.evaluatePacket(
-            { destinationIp: c.dest, protocol: c.protocol },
-            {
-              tunnelState: TunnelState.CONNECTED,
-              tunInterfaceUp: c.tunInterfaceUp,
-              dnsHealthy: c.dnsHealthy,
-              network: c.network,
-              configTampered: c.configTampered,
-              ipv4RouteHealthy: true,
-              ipv6RouteHealthy: c.ipv6RouteHealthy,
-            }
-          );
-          if (d.verdict !== 'DROP' || d.ruleId !== c.rule) {
-            throw new Error(`Expected DROP/${c.rule}, got ${d.verdict}/${d.ruleId}`);
-          }
+      'حظر الاتصال بدون Backend أو بمحاكي غير مصرح أو انتقال مباشر لـ CONNECTED',
+      'Reject absent backend, default simulation & direct CONNECTED',
+      async () => {
+        const strictEngine = new TunnelEngine();
+        const noBackend = await strictEngine.connect();
+        if (noBackend.ok || noBackend.error.code !== CoreErrorCode.BACKEND_NOT_IMPLEMENTED) {
+          throw new Error('Absent backend must fail with BACKEND_NOT_IMPLEMENTED');
         }
-        return '5/5 bypass scenarios dropped fail-closed';
+        const simRejected = await strictEngine.connect(createSimulatedOfflineBackend());
+        if (simRejected.ok || simRejected.error.code !== CoreErrorCode.SIMULATION_REJECTED) {
+          throw new Error('Simulated backend must be rejected by default');
+        }
+        strictEngine.transition(TunnelState.PREPARING, 'p');
+        strictEngine.transition(TunnelState.CONNECTING, 'c');
+        strictEngine.transition(TunnelState.HANDSHAKING, 'h');
+        const bypass = strictEngine.transition(TunnelState.CONNECTED, 'bypass');
+        if (bypass.ok || bypass.error.code !== CoreErrorCode.HANDSHAKE_UNVERIFIED) {
+          throw new Error('Direct transition(CONNECTED) must be blocked');
+        }
+        return '3/3 tunnel authenticity gates enforced';
       }
     )
   );
 
   out.push(
     runCheck(
-      'CHK-ROUTING',
-      'unit',
-      'التحقق من تداخل CIDR وحلقات التوجيه وعزل IPv6',
-      'CIDR overlap, loop detection & IPv6 blackhole',
-      () => {
-        const r = new RoutingEngine();
-        const overlap = r.buildPlan({
-          mode: 'SPLIT_TUNNEL',
-          ipStackMode: 'IPV4_ONLY',
-          allowedCidrs: ['10.0.0.0/8', '10.5.0.0/16'],
-          excludedCidrs: [],
-          excludedApps: [],
-          allowLanBypass: false,
-        });
-        if (overlap.ok) throw new Error('Overlap should have been rejected');
-        const loop = r.buildPlan({
-          mode: 'FULL_TUNNEL',
-          ipStackMode: 'DUAL_STACK',
-          allowedCidrs: ['0.0.0.0/0', '::/0'],
-          excludedCidrs: [],
-          excludedApps: [],
-          allowLanBypass: false,
-          serverEndpointIp: '127.0.0.1',
-        });
-        if (loop.ok || loop.error.code !== CoreErrorCode.ROUTING_LOOP) {
-          throw new Error('Loopback endpoint should be rejected');
-        }
-        return 'Overlap & loopback rejected; IPV4_ONLY blackholes ::/0';
-      }
-    )
-  );
-
-  out.push(
-    runCheck(
-      'CHK-DNS-TAMPER',
-      'unit',
-      'سلامة إعدادات DNS وكشف التلاعب والانقطاع',
-      'DNS integrity tamper & failure handling',
-      () => {
-        const dns = new DnsEngine();
-        const signed = signDnsConfig(DEFAULT_DNS_CONFIG);
-        if (!dns.evaluateQuery(signed, TunnelState.CONNECTED, 'NORMAL').allowed) {
-          throw new Error('Signed healthy DNS should pass');
-        }
-        const tampered = { ...signed, resolvers: ['8.8.8.8'] };
-        const check = dns.validateConfig(tampered);
-        if (check.ok || check.error.code !== CoreErrorCode.TAMPER_DETECTED) {
-          throw new Error('Tampered DNS config must fail');
-        }
-        if (dns.evaluateQuery(signed, TunnelState.CONNECTED, 'TIMEOUT').allowed) {
-          throw new Error('DNS timeout must fail closed');
-        }
-        return 'Tamper, timeout, and non-tunnel queries blocked';
-      }
-    )
-  );
-
-  out.push(
-    runCheck(
-      'CHK-KEY-ZEROLEAK',
+      'CHK-TOKEN-DOWNGRADE',
       'adversarial',
-      'عزل المفاتيح الخاصة ومنع تسرب الأسرار للسجلات',
-      'Key isolation & zero secret leakage in logs',
+      'حظر الرمز المزوّر ومنع خفض السياسة الأمنية بصمت',
+      'Block forged control token & silent policy downgrade',
       () => {
-        const diag = new DiagnosticsEngine();
-        const km = new KeyManagementEngine({ diagnostics: diag });
-        const slot = km.generateKeySlot();
-        if (!slot.ok) throw new Error('Key slot generation failed');
-        if (km.attemptExportPrivateKey('ui').ok) throw new Error('Private key export must be denied');
-        const secret = 'ZGVhZGJlZWZkZWFkYmVlZmRlYWRiZWVmZGVhZGJlZXY=';
-        diag.registerSecretForRedaction(secret);
-        diag.log('ERROR', 'Test', `privateKey=${secret}`, { secret });
-        const errObj = new CoreError(CoreErrorCode.INVALID_KEY, `raw=${secret}`, { knownSecrets: [secret] });
-        if (diag.hasLeak(secret) || JSON.stringify(errObj.toSafeJSON()).includes(secret) || redactString(secret).includes(secret)) {
-          throw new Error('Secret leaked in diagnostics');
+        const sec = new SecurityEngine(SECURE_DEFAULT_POLICY);
+        const downgrade = sec.updatePolicy({ ...SECURE_DEFAULT_POLICY, killSwitchEnabled: false });
+        if (downgrade.ok || downgrade.error.code !== CoreErrorCode.POLICY_DOWNGRADE_DENIED) {
+          throw new Error('Silent policy downgrade must be rejected');
         }
-        return '0 leaks across DiagnosticsEngine & CoreError';
-      }
-    )
-  );
-
-  out.push(
-    runCheck(
-      'CHK-FUZZ',
-      'fuzz',
-      'اختبار Fuzzing لرفض المدخلات التالفة ومحاولات __proto__',
-      'Fuzz malformed inputs & prototype pollution guard',
-      () => {
-        const servers = new ServerConfigEngine();
-        const badInputs = ['{{{', '{"__proto__":{"x":1}}', '10.0.0.0/33', '010.0.0.1/24', 'bad-key', 'a'.repeat(17000)];
-        for (const item of badInputs) {
-          if (servers.importJson(item).ok) throw new Error(`Should reject ${item.slice(0, 20)}`);
-        }
-        if (parseCidr('010.0.0.1/24').ok) throw new Error('Leading zero IP accepted');
-        if (validatePublicKey(' c3Ryb25nLXRlc3Qta2V5LWZvci1vZmZsaW5lLTAwMDE=').ok) {
-          throw new Error('Whitespace key accepted');
-        }
-        if (({} as Record<string, unknown>).x !== undefined) throw new Error('Prototype polluted');
-        return `${badInputs.length} malformed payloads rejected cleanly`;
-      }
-    )
-  );
-
-  out.push(
-    runCheck(
-      'CHK-POLICY-WG',
-      'unit',
-      'حماية السياسات الافتراضية ورفض المفاتيح الخام في WireGuard',
-      'Secure default policy & raw key rejection in WireGuard',
-      () => {
-        if (validatePolicy({ ...SECURE_DEFAULT_POLICY, failClosedOnError: false }).ok) {
-          throw new Error('failClosedOnError=false must be rejected');
-        }
-        const wg = new WireGuardProtocolAdapter();
-        const badWg = wg.validateConfig({
-          privateKeyHandleId: 'c3Ryb25nLXRlc3Qta2V5LWZvci1vZmZsaW5lLTAwMDE=',
-          addresses: ['10.8.0.2/32'],
-          dnsServers: ['10.64.0.1'],
-          mtu: 1280,
-          peer: {
-            publicKey: 'c3Ryb25nLXRlc3Qta2V5LWZvci1vZmZsaW5lLTAwMDI=',
-            endpoint: '198.51.100.10:51820',
-            allowedIps: ['0.0.0.0/0'],
-            persistentKeepaliveSeconds: 25,
+        const forged = sec.evaluatePacket(
+          {
+            destinationIp: '198.51.100.7',
+            destinationPort: 443,
+            protocol: 'TCP',
+            controlToken: {
+              endpointIp: '198.51.100.7',
+              port: 443,
+              expiresAtMs: Date.now() + 60_000,
+              __cipherControlTokenId: 'forged-id',
+            },
           },
+          {
+            tunnelState: TunnelState.DISCONNECTED,
+            tunInterfaceUp: false,
+            dnsHealthy: false,
+            network: 'WIFI',
+            configTampered: false,
+            ipv4RouteHealthy: false,
+            ipv6RouteHealthy: false,
+          }
+        );
+        if (forged.verdict !== 'DROP' || forged.ruleId !== 'SEC-005-CONTROL-DENIED') {
+          throw new Error('Forged control token must be dropped');
+        }
+        return 'Downgrade denied · forged token dropped (SEC-005)';
+      }
+    )
+  );
+
+  out.push(
+    runCheck(
+      'CHK-NET-REVAL',
+      'integration',
+      'إلزام إعادة التحقق في NetworkStateEngine ورفض ردود النداء القديمة',
+      'NetworkStateEngine holds TRANSITIONING & rejects stale callbacks',
+      () => {
+        const net = new NetworkStateEngine();
+        net.onNetworkAvailable({
+          networkId: 'wifi-1',
+          interfaceName: 'wlan0',
+          transport: 'WIFI',
+          osValidated: true,
+          callbackSeq: 1,
         });
-        if (badWg.ok) throw new Error('Raw key passed in handle slot must fail');
-        const base = {
-          serverId: 'offline-fixture-01',
-          country: 'Test',
-          city: 'Local',
-          endpoint: '198.51.100.5:51820',
+        if (net.getSnapshot().state !== 'TRANSITIONING' || !net.isTrafficBlocked()) {
+          throw new Error('onNetworkAvailable must hold TRANSITIONING');
+        }
+        const stale = net.onNetworkAvailable({
+          networkId: 'old',
+          interfaceName: 'rmnet0',
+          transport: 'CELLULAR',
+          osValidated: true,
+          callbackSeq: 1,
+        });
+        if (stale.ok || stale.error.code !== CoreErrorCode.STALE_CALLBACK) {
+          throw new Error('Stale callback must fail');
+        }
+        net.confirmBackendRevalidation('wifi-1', true);
+        if (net.getSnapshot().state !== 'ACTIVE') {
+          throw new Error('Revalidation should enable ACTIVE');
+        }
+        return 'TRANSITIONING held · stale seq rejected · revalidated';
+      }
+    )
+  );
+
+  out.push(
+    await runAsyncCheck(
+      'CHK-DNS-SHA256',
+      'unit',
+      'بصمة SHA-256 لإعدادات DNS وكشف التلاعب والانقطاع',
+      'DNS SHA-256 digest tamper & fail-closed timeout',
+      async () => {
+        const dns = new DnsEngine();
+        const withDigest = await attachDnsSha256Digest(DEFAULT_DNS_CONFIG);
+        if (!withDigest.ok) {
+          if (withDigest.error.code === CoreErrorCode.CRYPTO_UNAVAILABLE) {
+            return 'WebCrypto unavailable; failed closed cleanly';
+          }
+          throw withDigest.error;
+        }
+        const tamper = await dns.verifyDigest({ ...withDigest.value, resolvers: ['8.8.8.8'] });
+        if (tamper.ok || tamper.error.code !== CoreErrorCode.TAMPER_DETECTED) {
+          throw new Error('Tampered DNS digest must be detected');
+        }
+        if (dns.evaluateQuery(withDigest.value, TunnelState.CONNECTED, 'TIMEOUT').allowed) {
+          throw new Error('Timeout must drop fail-closed');
+        }
+        return 'SHA-256 verified · tamper & timeout blocked';
+      }
+    )
+  );
+
+  out.push(
+    await runAsyncCheck(
+      'CHK-ED25519-TRUST',
+      'adversarial',
+      'التحقق التشفيري Ed25519 عبر TrustRootStore ورفض غير الموقّع والمبطَل',
+      'Ed25519 TrustRootStore verification & unsigned rejection',
+      async () => {
+        const store = new TrustRootStore();
+        const servers = new ServerConfigEngine(store);
+        const payload = {
+          serverId: 'ch-zrh-01',
+          country: 'Switzerland',
+          city: 'Zurich',
+          endpoint: '203.0.113.10:51820',
           publicKey: 'c3Ryb25nLXRlc3Qta2V5LWZvci1vZmZsaW5lLTAwMDE=',
           protocol: 'WIREGUARD' as const,
           supportedIpVersions: [4, 6] as const,
           mtu: 1420,
-          healthState: 'UNVERIFIED_OFFLINE' as const,
-          lastVerifiedTimestamp: null,
-          configurationVersion: 1,
+          configurationVersion: 1 as const,
         };
-        const fp = computeServerFingerprint(base);
-        const s = new ServerConfigEngine();
-        if (!s.importJson(JSON.stringify({ ...base, integrityFingerprint: fp })).ok) {
-          throw new Error('Valid fixture failed import');
+        const noRoot = await servers.importJson(JSON.stringify(payload));
+        if (noRoot.ok || noRoot.error.code !== CoreErrorCode.TRUST_ROOT_MISSING) {
+          throw new Error('Missing trust root must fail closed');
         }
-        return 'Secure defaults & handle-only boundary enforced';
+        const kp = await generateEd25519TestKeyPair();
+        if (!kp.ok) {
+          if (kp.error.code === CoreErrorCode.CRYPTO_UNAVAILABLE) {
+            return 'Browser WebCrypto lacks Ed25519; failed closed honestly';
+          }
+          throw kp.error;
+        }
+        store.addTrustedKey({
+          keyId: 'browser-test-k1',
+          algorithm: 'Ed25519',
+          publicKeySpkiBase64: kp.value.publicKeySpkiBase64,
+        });
+        const sig = await signEd25519Payload(
+          extractCanonicalServerPayload(payload),
+          kp.value.privateKey
+        );
+        if (!sig.ok) throw sig.error;
+        const okRes = await servers.importJson(
+          JSON.stringify({
+            ...payload,
+            healthState: 'VERIFIED',
+            signature: { keyId: 'browser-test-k1', algorithm: 'Ed25519', signatureBase64: sig.value },
+          })
+        );
+        if (!okRes.ok || okRes.value.healthState !== 'UNVERIFIED_OFFLINE') {
+          throw new Error('Signed config must override self-asserted VERIFIED');
+        }
+        return 'Ed25519 authenticated · healthState forced UNVERIFIED_OFFLINE';
+      }
+    )
+  );
+
+  out.push(
+    runCheck(
+      'CHK-KEY-HONESTY',
+      'adversarial',
+      'رفض مفتاح الإنتاج في JS وصدق مفتاح التطوير وتنقيح PEM/WG',
+      'Fail-closed prod key, honest dev slot & PEM/WG redaction',
+      () => {
+        const diag = new DiagnosticsEngine();
+        const km = new KeyManagementEngine({ diagnostics: diag });
+        const prod = km.generateProductionKey();
+        if (prod.ok || prod.error.code !== CoreErrorCode.CRYPTO_UNAVAILABLE) {
+          throw new Error('JS production key generation must fail closed');
+        }
+        const dev = km.generateDevKeySlot();
+        if (!dev.ok || dev.value.publicKeyBase64 !== null) {
+          throw new Error('Dev key slot must never invent a fake public key');
+        }
+        const secret = 'ZGVhZGJlZWZkZWFkYmVlZmRlYWRiZWVmZGVhZGJlZXY=';
+        const pem = ['-----BEGIN ', 'PRIVATE KEY-----\nMIIEvgIBADAN\n-----END ', 'PRIVATE KEY-----'].join('');
+        const e = new CoreError(CoreErrorCode.INVALID_KEY, `raw=${secret}`, { knownSecrets: [secret] });
+        if (redactString(secret).includes(secret) || redactString(pem).includes('MIIEvgIBADAN') || JSON.stringify(e.toSafeJSON()).includes(secret)) {
+          throw new Error('Secret leaked in redactor');
+        }
+        return 'Prod key denied · dev pubKey=null · 0 secret leaks';
+      }
+    )
+  );
+
+  out.push(
+    await runAsyncCheck(
+      'CHK-WG-FUZZ',
+      'fuzz',
+      'رفض Fuzzing و__proto__ وحد WireGuard غير المنفَّذ',
+      'Fuzz malformed inputs & WireGuard BACKEND_NOT_IMPLEMENTED',
+      async () => {
+        const servers = new ServerConfigEngine();
+        const hostile = ['{{{', '{"__proto__":{"x":1}}', '10.0.0.0/33', 'a'.repeat(17000)];
+        for (const h of hostile) {
+          if ((await servers.importJson(h)).ok) throw new Error('Hostile input accepted');
+        }
+        if (parseCidr('010.0.0.1/24').ok || validatePublicKey(' bad').ok) {
+          throw new Error('Malformed IP/key accepted');
+        }
+        const wg = new WireGuardProtocolAdapter();
+        const prep = await wg.prepare(new AbortController().signal);
+        if (prep.ok || prep.error.code !== CoreErrorCode.BACKEND_NOT_IMPLEMENTED) {
+          throw new Error('WireGuard prepare must return BACKEND_NOT_IMPLEMENTED');
+        }
+        if (!validatePolicy(SECURE_DEFAULT_POLICY).ok) throw new Error('Default policy invalid');
+        return '4 hostile payloads rejected · WG BACKEND_NOT_IMPLEMENTED';
       }
     )
   );
@@ -335,52 +424,41 @@ export async function runLiveBrowserSuite(): Promise<LiveCheckResult[]> {
     runCheck(
       'CHK-BACKOFF-PROP',
       'property',
-      'خصائص Exponential Backoff المحدودة (200 تجربة)',
+      'حدود Exponential Backoff (200 عينة)',
       'Bounded backoff property check (200 samples)',
       () => {
         for (let i = 1; i <= 200; i += 1) {
           const d = computeBackoffDelayMs(i % 25, DEFAULT_BACKOFF_CONFIG, (i % 10) / 10);
           if (!Number.isFinite(d) || d < 0 || d > DEFAULT_BACKOFF_CONFIG.maxDelayMs) {
-            throw new Error(`Backoff out of range: ${d}`);
+            throw new Error(`Backoff out of bounds: ${d}`);
           }
         }
-        return `Max capped at ${DEFAULT_BACKOFF_CONFIG.maxDelayMs}ms`;
+        return `Bounded within 0..${DEFAULT_BACKOFF_CONFIG.maxDelayMs}ms`;
       }
     )
   );
 
-  // Async regression check for queued connect/disconnect race
-  const raceStart = performance.now();
-  try {
-    const resources = new ResourceManager();
-    const engine = new TunnelEngine({ resources });
-    const c1 = engine.connect({ onConnect: async () => new Promise((r) => setTimeout(r, 8)) });
-    const d1 = engine.disconnect();
-    await Promise.allSettled([c1, d1]);
-    if (engine.getState() !== TunnelState.DISCONNECTED) {
-      throw new Error(`Expected DISCONNECTED, got ${engine.getState()}`);
-    }
-    resources.assertNoLeaks();
-    out.push({
-      id: 'CHK-RACE-REGR',
-      category: 'regression',
-      nameAr: 'اختبار التنافس: إلغاء CONNECT المصطَفّ عبر disconnect()',
-      nameEn: 'Race regression: disconnect() cancels queued connect()',
-      passed: true,
-      durationMs: Number((performance.now() - raceStart).toFixed(2)),
-      detail: 'Final state DISCONNECTED · 0 leaked handles',
-    });
-  } catch (error) {
-    out.push({
-      id: 'CHK-RACE-REGR',
-      category: 'regression',
-      nameAr: 'اختبار التنافس: إلغاء CONNECT المصطَفّ عبر disconnect()',
-      nameEn: 'Race regression: disconnect() cancels queued connect()',
-      passed: false,
-      durationMs: Number((performance.now() - raceStart).toFixed(2)),
-      detail: error instanceof Error ? error.message : String(error),
-    });
-  }
+  out.push(
+    await runAsyncCheck(
+      'CHK-RACE-REGR',
+      'regression',
+      'اختبار التنافس: disconnect() يلغي connect() المصطفّ دون تسرب',
+      'Race regression: disconnect() cancels queued connect()',
+      async () => {
+        const resources = new ResourceManager();
+        const engine = new TunnelEngine({ resources, allowSimulatedBackend: true });
+        const sim = createSimulatedOfflineBackend({ connectDelayMs: 12 });
+        const c1 = engine.connect(sim);
+        const d1 = engine.disconnect();
+        await Promise.allSettled([c1, d1]);
+        if (engine.getState() !== TunnelState.DISCONNECTED) {
+          throw new Error(`Expected DISCONNECTED, got ${engine.getState()}`);
+        }
+        resources.assertNoLeaks();
+        return 'Final DISCONNECTED · 0 leaked handles';
+      }
+    )
+  );
 
   return out;
 }

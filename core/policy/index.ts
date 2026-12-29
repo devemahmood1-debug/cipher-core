@@ -1,11 +1,12 @@
 /**
- * AARAG VPN CORE — Policy Engine (Secure-by-Default)
+ * CIPHER-CORE — Policy Engine (Secure-by-Default)
  *
  * All protections default ON. Disabling or loosening protections requires
- * explicit, auditable policy updates and cannot bypass core safety invariants.
+ * explicit, validated, audited policy updates and cannot bypass core safety invariants.
  */
 
 import { CoreError, CoreErrorCode, Result, err, ok } from '../errors';
+import { canonicalizeJson } from '../crypto';
 
 export type TunnelMode = 'FULL_TUNNEL' | 'SPLIT_TUNNEL';
 export type IpStackMode = 'DUAL_STACK' | 'IPV4_ONLY' | 'IPV6_ONLY';
@@ -98,7 +99,7 @@ export function validatePolicy(candidate: unknown): Result<CorePolicy> {
     return err(
       new CoreError(
         CoreErrorCode.POLICY_VIOLATION,
-        'Disabling failClosedOnError violates AARAG core security rules.'
+        'Disabling failClosedOnError violates CIPHER-CORE safety invariants.'
       )
     );
   }
@@ -218,33 +219,4 @@ export function validatePolicy(candidate: unknown): Result<CorePolicy> {
   );
 }
 
-/**
- * Computes a deterministic non-cryptographic integrity fingerprint (FNV-1a 64-bit)
- * for tamper-detection checks inside offline configuration records.
- * NOTE: Not a substitute for HMAC/Ed25519 signature verification in production.
- */
-export function computeConfigFingerprint(value: unknown): string {
-  const canonical = stableStringify(value);
-  let hash = 0xcbf29ce484222325n;
-  const prime = 0x100000001b3n;
-  const mask = 0xffffffffffffffffn;
-
-  for (let i = 0; i < canonical.length; i += 1) {
-    hash ^= BigInt(canonical.charCodeAt(i));
-    hash = (hash * prime) & mask;
-  }
-  return hash.toString(16).padStart(16, '0');
-}
-
-function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((v) => stableStringify(v)).join(',')}]`;
-  }
-  const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([, v]) => v !== undefined)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(',')}}`;
-}
+export { canonicalizeJson };

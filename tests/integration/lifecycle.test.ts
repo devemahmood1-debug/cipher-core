@@ -4,173 +4,168 @@ import {
   ConnectionManager,
   CoreError,
   CoreErrorCode,
-  DEFAULT_DNS_CONFIG,
+  DEFAULT_BACKOFF_CONFIG,
   DiagnosticsEngine,
-  DnsEngine,
-  KeyManagementEngine,
+  NetworkStateEngine,
   ResourceManager,
-  RoutingEngine,
-  SECURE_DEFAULT_POLICY,
   SecurityEngine,
   TunnelEngine,
   TunnelState,
   err,
-  ok,
-  signDnsConfig,
 } from '../../core';
-import { OfflinePlatformAdapter } from '../../platform';
-import { WireGuardProtocolAdapter } from '../../protocol';
+import { OfflinePlatformAdapter, createSimulatedOfflineBackend } from '../../platform';
 
-test('Integration: full offline connect -> network switch -> degrade -> bounded reconnect -> clean stop', async () => {
-  const diag = new DiagnosticsEngine();
+test('Integration: full simulated lifecycle with explicit opt-in and clean resource teardown', async () => {
+  const diagnostics = new DiagnosticsEngine();
   const resources = new ResourceManager();
-  const tunnel = new TunnelEngine({ diagnostics: diag, resources });
-  const security = new SecurityEngine(SECURE_DEFAULT_POLICY);
-  const routing = new RoutingEngine();
-  const dns = new DnsEngine();
-  const keys = new KeyManagementEngine({ diagnostics: diag });
-  const platform = new OfflinePlatformAdapter();
-  const wg = new WireGuardProtocolAdapter();
+  const pal = new OfflinePlatformAdapter();
+  const engine = new TunnelEngine({ diagnostics, resources, allowSimulatedBackend: true });
 
-  const keyRes = keys.generateKeySlot();
-  assert.equal(keyRes.ok, true);
-
-  const planRes = routing.buildPlan({
-    mode: 'FULL_TUNNEL',
-    ipStackMode: 'DUAL_STACK',
-    allowedCidrs: ['0.0.0.0/0', '::/0'],
-    excludedCidrs: [],
-    excludedApps: [],
-    allowLanBypass: false,
-  });
-  assert.equal(planRes.ok, true);
-
-  const dnsCfg = signDnsConfig(DEFAULT_DNS_CONFIG);
-  assert.equal(dns.validateConfig(dnsCfg).ok, true);
-
-  const wgRes = await wg.prepareSession({
-    privateKeyHandleId: keyRes.value.keyId,
-    addresses: ['10.8.0.2/32', 'fd00::2/128'],
-    dnsServers: dnsCfg.resolvers,
-    mtu: SECURE_DEFAULT_POLICY.mtu,
-    peer: {
-      publicKey: keyRes.value.publicKeyBase64,
-      endpoint: '198.51.100.10:51820',
-      allowedIps: ['0.0.0.0/0', '::/0'],
-      persistentKeepaliveSeconds: 25,
+  const backend = createSimulatedOfflineBackend({
+    backendId: 'sim-integration-1',
+    onPrepare: async () => {
+      const svc = await pal.service.start('CIPHER-CORE Offline');
+      return svc;
+    },
+    onTeardown: async () => {
+      await pal.service.stop();
     },
   });
-  assert.equal(wgRes.ok, true);
 
-  let tunDescriptor = '';
-  const connRes = await tunnel.connect({
-    onInitialize: async () => {
-      const open = await platform.tun.open({
-        mtu: SECURE_DEFAULT_POLICY.mtu,
-        addresses: ['10.8.0.2/32'],
-        dnsResolvers: dnsCfg.resolvers,
-        routingPlan: planRes.value,
-        blockingMode: true,
-      });
-      if (!open.ok) throw open.error;
-      tunDescriptor = open.value.descriptorId;
-    },
-  });
-  assert.equal(connRes.ok, true);
-  assert.equal(tunnel.getState(), TunnelState.CONNECTED);
+  const conn = await engine.connect(backend);
+  assert.equal(conn.ok, true);
+  assert.equal(engine.getState(), TunnelState.CONNECTED);
+  assert.equal(pal.service.isRunning(), true);
+  assert.equal(engine.isAuthenticatedRealTunnel(), false);
 
-  // Healthy packet passes strictly via tunnel
-  const healthyPacket = security.evaluatePacket(
-    { destinationIp: '203.0.113.5', protocol: 'TCP' },
-    {
-      tunnelState: tunnel.getState(),
-      tunInterfaceUp: platform.tun.isOpen(),
-      dnsHealthy: true,
-      network: 'WIFI',
-      configTampered: false,
-      ipv4RouteHealthy: true,
-      ipv6RouteHealthy: true,
-    }
-  );
-  assert.equal(healthyPacket.verdict, 'ALLOW_TUNNEL');
-
-  // Switch Wi-Fi -> Cellular: fail-closed during transition
-  const switchPacket = security.evaluatePacket(
-    { destinationIp: '203.0.113.5', protocol: 'TCP' },
-    {
-      tunnelState: tunnel.getState(),
-      tunInterfaceUp: platform.tun.isOpen(),
-      dnsHealthy: true,
-      network: 'TRANSITIONING',
-      configTampered: false,
-      ipv4RouteHealthy: true,
-      ipv6RouteHealthy: true,
-    }
-  );
-  assert.equal(switchPacket.verdict, 'DROP');
-  assert.equal(switchPacket.ruleId, 'SEC-005-NETWORK-TRANSITION');
-
-  // Network loss triggers DEGRADED via ConnectionManager
-  const cm = new ConnectionManager(tunnel, {
-    baseDelayMs: 1,
-    maxDelayMs: 4,
-    maxAttempts: 3,
-    jitterRatio: 0.1,
-  });
-  cm.onNetworkChanged(false);
-  assert.equal(tunnel.getState(), TunnelState.DEGRADED);
-
-  // Bounded reconnect succeeds on attempt 2
-  const retryRes = await cm.reconnectWithBackoff({
-    sleep: async () => undefined,
-    attemptConnect: async (attempt) => {
-      if (attempt < 2) {
-        return err(new CoreError(CoreErrorCode.OPERATION_TIMEOUT, 'handshake timeout'));
-      }
-      const next = tunnel.transition(TunnelState.CONNECTED, 'handshake restored');
-      return next.ok ? ok(next.value) : next;
-    },
-  });
-  assert.equal(retryRes.ok, true);
-  assert.equal(retryRes.value.length, 2);
-  assert.equal(tunnel.getState(), TunnelState.CONNECTED);
-
-  // Clean teardown releases TUN, WG session, and core resources
-  await tunnel.disconnect({
-    onStop: async () => {
-      await platform.tun.close(tunDescriptor);
-      await wg.destroySession(wgRes.value.sessionId);
-    },
-  });
-  assert.equal(tunnel.getState(), TunnelState.DISCONNECTED);
-  assert.equal(platform.tun.isOpen(), false);
-  assert.equal(wg.activeSessionCount(), 0);
+  const disc = await engine.disconnect();
+  assert.equal(disc.ok, true);
+  assert.equal(engine.getState(), TunnelState.DISCONNECTED);
+  assert.equal(pal.service.isRunning(), false);
   resources.assertNoLeaks();
 });
 
-test('Integration: bounded retry exhaustion leaves tunnel in FAILED fail-closed (no infinite loop)', async () => {
-  const tunnel = new TunnelEngine();
-  tunnel.transition(TunnelState.INITIALIZING, 'init');
-  tunnel.transition(TunnelState.FAILED, 'initial outage');
-
-  const cm = new ConnectionManager(tunnel, {
-    baseDelayMs: 1,
-    maxDelayMs: 8,
-    maxAttempts: 4,
-    jitterRatio: 0.2,
+test('Integration: timeout propagates AbortSignal into hung backend stage and cleans up', async () => {
+  let abortObserved = false;
+  const resources = new ResourceManager();
+  const engine = new TunnelEngine({
+    resources,
+    allowSimulatedBackend: true,
+    connectTimeoutMs: 40,
   });
 
-  let calls = 0;
-  const res = await cm.reconnectWithBackoff({
-    sleep: async () => undefined,
-    attemptConnect: async () => {
-      calls += 1;
-      return err(new CoreError(CoreErrorCode.OPERATION_TIMEOUT, 'server unreachable'));
-    },
+  const backend = createSimulatedOfflineBackend({
+    onPrepare: (signal) =>
+      new Promise((resolve) => {
+        signal.addEventListener(
+          'abort',
+          () => {
+            abortObserved = true;
+            resolve(err(new CoreError(CoreErrorCode.OPERATION_CANCELLED, 'aborted')));
+          },
+          { once: true }
+        );
+      }),
   });
 
+  const res = await engine.connect(backend);
   assert.equal(res.ok, false);
-  assert.equal(res.error.code, CoreErrorCode.RETRY_EXHAUSTED);
-  assert.equal(calls, 4);
+  if (!res.ok) {
+    assert.ok(
+      res.error.code === CoreErrorCode.OPERATION_TIMEOUT ||
+        res.error.code === CoreErrorCode.OPERATION_CANCELLED
+    );
+  }
+  assert.equal(abortObserved, true);
+  resources.assertNoLeaks();
+});
+
+test('Integration: Wi-Fi -> Cellular switch blocks traffic until backend revalidates new network', async () => {
+  const network = new NetworkStateEngine();
+  const resources = new ResourceManager();
+  const tunnel = new TunnelEngine({ resources, allowSimulatedBackend: true });
+  const sec = new SecurityEngine();
+  const connMgr = new ConnectionManager(tunnel, DEFAULT_BACKOFF_CONFIG, network);
+
+  const backend = createSimulatedOfflineBackend();
+  await tunnel.connect(backend);
+  network.onNetworkAvailable({
+    networkId: 'wifi-1',
+    interfaceName: 'wlan0',
+    transport: 'WIFI',
+    osValidated: true,
+    callbackSeq: 1,
+  });
+  network.confirmBackendRevalidation('wifi-1', true);
+  assert.equal(network.getSnapshot().state, 'ACTIVE');
+
+  // Switch to cellular
+  network.onNetworkAvailable({
+    networkId: 'cell-2',
+    interfaceName: 'rmnet0',
+    transport: 'CELLULAR',
+    osValidated: true,
+    callbackSeq: 2,
+  });
+  connMgr.onNetworkLoss();
+
+  const decisionDuringSwitch = sec.evaluatePacket(
+    { destinationIp: '203.0.113.50', protocol: 'TCP' },
+    {
+      tunnelState: tunnel.getState(),
+      tunInterfaceUp: true,
+      dnsHealthy: true,
+      network: 'CELLULAR',
+      networkLifecycle: network.getSnapshot().state,
+      configTampered: false,
+      ipv4RouteHealthy: true,
+      ipv6RouteHealthy: true,
+    }
+  );
+  assert.equal(decisionDuringSwitch.verdict, 'DROP');
+
+  // Reconnect & revalidate on cell-2
+  network.beginRevalidation('cell-2');
+  await tunnel.disconnect();
+  await tunnel.connect(backend);
+  network.confirmBackendRevalidation('cell-2', true);
+
+  const afterReval = sec.evaluatePacket(
+    { destinationIp: '203.0.113.50', protocol: 'TCP' },
+    {
+      tunnelState: tunnel.getState(),
+      tunInterfaceUp: true,
+      dnsHealthy: true,
+      network: 'CELLULAR',
+      networkLifecycle: network.getSnapshot().state,
+      configTampered: false,
+      ipv4RouteHealthy: true,
+      ipv6RouteHealthy: true,
+    }
+  );
+  assert.equal(afterReval.verdict, 'ALLOW_TUNNEL');
+  await tunnel.disconnect();
+  resources.assertNoLeaks();
+});
+
+test('Integration: bounded backoff exhausts cleanly and leaves tunnel FAILED / fail-closed', async () => {
+  const resources = new ResourceManager();
+  const tunnel = new TunnelEngine({ resources, allowSimulatedBackend: true });
+  const mgr = new ConnectionManager(tunnel, {
+    baseDelayMs: 5,
+    maxDelayMs: 20,
+    maxAttempts: 3,
+    jitterRatio: 0,
+  });
+  const failing = createSimulatedOfflineBackend({ failStage: 'connect' });
+
+  const res = await mgr.reconnectWithBackoff({
+    attemptConnect: () => tunnel.connect(failing),
+    sleep: async () => {},
+  });
+  assert.equal(res.ok, false);
+  if (!res.ok) assert.equal(res.error.code, CoreErrorCode.RETRY_EXHAUSTED);
+  assert.equal(mgr.getAttemptCount(), 3);
   assert.equal(tunnel.getState(), TunnelState.FAILED);
+  resources.assertNoLeaks();
 });

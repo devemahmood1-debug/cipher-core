@@ -4,7 +4,10 @@ import {
   KeyHandle,
   KeyManagementEngine,
   ServerConfigEngine,
-  computeServerFingerprint,
+  TrustRootStore,
+  extractCanonicalServerPayload,
+  generateEd25519TestKeyPair,
+  signEd25519Payload,
 } from '../../core';
 import { WireGuardProtocolAdapter } from '../../protocol';
 import { Lang } from '../lib/i18n';
@@ -13,6 +16,7 @@ interface KeysProtocolViewProps {
   lang: Lang;
   keyEngine: KeyManagementEngine;
   diagnostics: DiagnosticsEngine;
+  trustStore: TrustRootStore;
   serverEngine: ServerConfigEngine;
 }
 
@@ -25,29 +29,21 @@ const OFFLINE_TEST_FIXTURE_BASE = {
   protocol: 'WIREGUARD' as const,
   supportedIpVersions: [4, 6] as const,
   mtu: 1420,
-  healthState: 'UNVERIFIED_OFFLINE' as const,
-  lastVerifiedTimestamp: null,
-  configurationVersion: 1,
+  configurationVersion: 1 as const,
 };
 
 export function KeysProtocolView({
   lang,
   keyEngine,
   diagnostics,
+  trustStore,
   serverEngine,
 }: KeysProtocolViewProps) {
   const isAr = lang === 'ar';
   const [handles, setHandles] = useState<readonly KeyHandle[]>(() => keyEngine.listHandles());
   const [keyMessage, setKeyMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [serverJson, setServerJson] = useState(() =>
-    JSON.stringify(
-      {
-        ...OFFLINE_TEST_FIXTURE_BASE,
-        integrityFingerprint: computeServerFingerprint(OFFLINE_TEST_FIXTURE_BASE),
-      },
-      null,
-      2
-    )
+    JSON.stringify(OFFLINE_TEST_FIXTURE_BASE, null, 2)
   );
   const [serverMsg, setServerMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [importedServers, setImportedServers] = useState(() => serverEngine.list());
@@ -55,21 +51,34 @@ export function KeysProtocolView({
 
   const syncHandles = () => setHandles([...keyEngine.listHandles()]);
 
-  const handleGenerate = () => {
-    const res = keyEngine.generateKeySlot();
+  const handleGenerateDev = () => {
+    const res = keyEngine.generateDevKeySlot();
     setKeyMessage(
       res.ok
-        ? { ok: true, text: isAr ? `تم إنشاء مقبض مفتاح معزول: ${res.value.keyId}` : `Created isolated handle: ${res.value.keyId}` }
+        ? {
+            ok: true,
+            text: `Created ${res.value.keyId} (${res.value.environment}, publicKeyBase64=null, zeroization=${res.value.zeroizationGuarantee})`,
+          }
+        : { ok: false, text: `[${res.error.code}] ${res.error.message}` }
+    );
+    syncHandles();
+  };
+
+  const handleTryProdKey = () => {
+    const res = keyEngine.generateProductionKey();
+    setKeyMessage(
+      res.ok
+        ? { ok: true, text: 'Unexpected success' }
         : { ok: false, text: `[${res.error.code}] ${res.error.message}` }
     );
     syncHandles();
   };
 
   const handleRotate = () => {
-    const res = keyEngine.rotateKey();
+    const res = keyEngine.rotateDevKey();
     setKeyMessage(
       res.ok
-        ? { ok: true, text: isAr ? `تم تدوير المفتاح إلى ${res.value.keyId} وتصفير المفتاح السابق.` : `Rotated to ${res.value.keyId}; previous slot zeroized.` }
+        ? { ok: true, text: `Rotated to ${res.value.keyId}; previous entropy slot best-effort zeroized.` }
         : { ok: false, text: `[${res.error.code}] ${res.error.message}` }
     );
     syncHandles();
@@ -87,20 +96,57 @@ export function KeysProtocolView({
     const res = keyEngine.revokeKey(keyId);
     setKeyMessage(
       res.ok
-        ? { ok: true, text: isAr ? `تم إبطال وتصفير ${keyId}` : `Revoked & zeroized ${keyId}` }
+        ? { ok: true, text: `Revoked & best-effort zeroized ${keyId}` }
         : { ok: false, text: `[${res.error.code}] ${res.error.message}` }
     );
     syncHandles();
   };
 
-  const handleImportServer = () => {
-    const res = serverEngine.importJson(serverJson);
+  const handleSignWithEphemeralEd25519 = async () => {
+    const kp = await generateEd25519TestKeyPair();
+    if (!kp.ok) {
+      setServerMsg({ ok: false, text: `[${kp.error.code}] ${kp.error.message}` });
+      return;
+    }
+    const keyId = `ephemeral-ed25519-${trustStore.listKeys().length + 1}`;
+    trustStore.addTrustedKey({
+      keyId,
+      algorithm: 'Ed25519',
+      publicKeySpkiBase64: kp.value.publicKeySpkiBase64,
+    });
+    const canonical = extractCanonicalServerPayload(OFFLINE_TEST_FIXTURE_BASE);
+    const sig = await signEd25519Payload(canonical, kp.value.privateKey);
+    if (!sig.ok) {
+      setServerMsg({ ok: false, text: `[${sig.error.code}] ${sig.error.message}` });
+      return;
+    }
+    setServerJson(
+      JSON.stringify(
+        {
+          ...OFFLINE_TEST_FIXTURE_BASE,
+          healthState: 'VERIFIED', // intentionally spoofed to prove engine overrides to UNVERIFIED_OFFLINE
+          signature: {
+            keyId,
+            algorithm: 'Ed25519',
+            signatureBase64: sig.value,
+          },
+        },
+        null,
+        2
+      )
+    );
+    setServerMsg({
+      ok: true,
+      text: `Signed with ephemeral WebCrypto Ed25519 key "${keyId}" (added to session TrustRootStore). Click Validate & Import.`,
+    });
+  };
+
+  const handleImportServer = async () => {
+    const res = await serverEngine.importJson(serverJson);
     if (res.ok) {
       setServerMsg({
         ok: true,
-        text: isAr
-          ? `تم التحقق من مخطط السجل المحلي "${res.value.serverId}" (غير متصل فعلياً).`
-          : `Schema validated offline fixture "${res.value.serverId}" (not live).`,
+        text: `Imported "${res.value.serverId}" · auth=${res.value.authenticityStatus} · health=${res.value.healthState}`,
       });
       setImportedServers([...serverEngine.list()]);
     } else {
@@ -108,25 +154,45 @@ export function KeysProtocolView({
     }
   };
 
-  const handleWireGuardRawKeyTest = () => {
+  const handleWireGuardCheck = async (mode: 'raw' | 'execute') => {
     const wg = new WireGuardProtocolAdapter();
-    const res = wg.validateConfig({
-      privateKeyHandleId: OFFLINE_TEST_FIXTURE_BASE.publicKey,
-      addresses: ['10.8.0.2/32'],
-      dnsServers: ['10.64.0.1'],
-      mtu: 1420,
-      peer: {
-        publicKey: OFFLINE_TEST_FIXTURE_BASE.publicKey,
-        endpoint: OFFLINE_TEST_FIXTURE_BASE.endpoint,
-        allowedIps: ['0.0.0.0/0', '::/0'],
-        persistentKeepaliveSeconds: 25,
-      },
-    });
-    setWgCheckMsg(
-      res.ok
-        ? { ok: true, text: 'Accepted' }
-        : { ok: false, text: `[${res.error.code}] ${res.error.message}` }
-    );
+    if (mode === 'raw') {
+      const res = wg.validateConfig({
+        privateKeyHandleId: OFFLINE_TEST_FIXTURE_BASE.publicKey,
+        addresses: ['10.8.0.2/32'],
+        dnsServers: ['10.64.0.1'],
+        mtu: 1420,
+        peer: {
+          publicKey: OFFLINE_TEST_FIXTURE_BASE.publicKey,
+          endpoint: OFFLINE_TEST_FIXTURE_BASE.endpoint,
+          allowedIps: ['0.0.0.0/0', '::/0'],
+          persistentKeepaliveSeconds: 25,
+        },
+      });
+      setWgCheckMsg(
+        res.ok
+          ? { ok: true, text: 'Accepted' }
+          : { ok: false, text: `[${res.error.code}] ${res.error.message}` }
+      );
+    } else {
+      const res = await wg.prepareSession({
+        privateKeyHandleId: 'dev-key-v1',
+        addresses: ['10.8.0.2/32'],
+        dnsServers: ['10.64.0.1'],
+        mtu: 1420,
+        peer: {
+          publicKey: OFFLINE_TEST_FIXTURE_BASE.publicKey,
+          endpoint: OFFLINE_TEST_FIXTURE_BASE.endpoint,
+          allowedIps: ['0.0.0.0/0', '::/0'],
+          persistentKeepaliveSeconds: 25,
+        },
+      });
+      setWgCheckMsg(
+        res.ok
+          ? { ok: true, text: 'Session created' }
+          : { ok: false, text: `[${res.error.code}] ${res.error.message}` }
+      );
+    }
   };
 
   const logEntries = diagnostics.getEntries().slice(-6).reverse();
@@ -135,46 +201,52 @@ export function KeysProtocolView({
     <div className="space-y-6">
       <div className="pb-4 border-b border-slate-200">
         <h1 className="text-xl font-semibold text-slate-900">
-          {isAr ? 'إدارة المفاتيح، حدود WireGuard، ومدقق ملفات الخوادم' : 'Key Management, WireGuard Boundary & Server Import'}
+          {isAr ? 'إدارة المفاتيح، التوقيع Ed25519، وحد WireGuard' : 'Key Management, Ed25519 TrustRoot & WireGuard Boundary'}
         </h1>
         <p className="text-sm text-slate-600 mt-1">
           {isAr
-            ? 'لا يتم تخزين أو تصدير المفاتيح الخاصة كنصوص صريحة. ملفات الخوادم هنا نماذج اختبار مخطط (RFC 5737) وليست خوادم متصلة.'
-            : 'Private keys are never exposed outside isolated handles. Server JSON uses RFC 5737 test addresses — zero live VPN servers.'}
+            ? 'لا يتم اختراع مفاتيح عامة وهمية في JS؛ وتُرفض ملفات الخوادم غير الموقّعة افتراضياً حتى تُوقَّع بمفتاح موثوق في TrustRootStore.'
+            : 'Never invents fake random WireGuard public keys in JS. Unsigned server configs are rejected by default without a TrustRootStore Ed25519 signature.'}
         </p>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Key Management */}
         <section className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-900">
-              {isAr ? 'مفاتيح معزولة (KeyManagementEngine)' : 'Isolated Key Slots'}
+              {isAr ? 'مفاتيح التطوير المعزولة (KeyManagementEngine)' : 'Key Management (Honest JS Boundary)'}
             </h2>
-            <span className="text-xs text-slate-500 font-mono" dir="ltr">CSPRNG · No export</span>
+            <span className="text-xs text-amber-700 font-mono" dir="ltr">BEST_EFFORT_JS</span>
           </div>
 
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={handleGenerate}
+              onClick={handleGenerateDev}
               className="px-3.5 py-2 text-xs font-medium text-white bg-[#1E40AF] hover:bg-[#1E3A8A] rounded-lg cursor-pointer whitespace-nowrap"
             >
-              {isAr ? 'توليد مقبض جديد' : 'Generate Key Slot'}
+              {isAr ? 'توليد Dev Slot' : 'Generate Dev Slot'}
+            </button>
+            <button
+              type="button"
+              onClick={handleTryProdKey}
+              className="px-3.5 py-2 text-xs font-medium text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-lg cursor-pointer whitespace-nowrap"
+            >
+              {isAr ? 'طلب مفتاح إنتاج (يرفض)' : 'Try Prod Key (Fails Closed)'}
             </button>
             <button
               type="button"
               onClick={handleRotate}
               className="px-3.5 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer whitespace-nowrap"
             >
-              {isAr ? 'تدوير المفتاح' : 'Rotate Key'}
+              {isAr ? 'تدوير' : 'Rotate'}
             </button>
             <button
               type="button"
               onClick={handleAttemptExport}
               className="px-3.5 py-2 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg cursor-pointer whitespace-nowrap"
             >
-              {isAr ? 'محاولة تصدير Private Key' : 'Attempt Private Key Export'}
+              {isAr ? 'محاولة تصدير' : 'Try Export'}
             </button>
           </div>
 
@@ -193,13 +265,13 @@ export function KeysProtocolView({
 
           {handles.length === 0 ? (
             <p className="text-xs text-slate-500 py-5 text-center border border-dashed border-slate-200 rounded-lg">
-              {isAr ? 'لا توجد مقابض مفاتيح بعد. أنشئ مقبضاً للاختبار.' : 'No key handles yet. Generate one to test lifecycle.'}
+              {isAr ? 'لا توجد مقابض مفاتيح بعد.' : 'No dev key handles yet.'}
             </p>
           ) : (
             <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
               {handles.map((h) => (
                 <div key={h.keyId} className="px-3 py-2.5 flex items-center justify-between gap-3 text-xs">
-                  <div className="font-mono" dir="ltr">
+                  <div className="font-mono min-w-0" dir="ltr">
                     <span className="font-medium text-slate-900">{h.keyId}</span>
                     <span className="text-slate-300 mx-1.5">·</span>
                     <span
@@ -213,13 +285,15 @@ export function KeysProtocolView({
                     >
                       {h.status}
                     </span>
-                    <span className="text-slate-400 ms-2">{h.publicKeyBase64.slice(0, 10)}…</span>
+                    <span className="text-slate-400 ms-2">
+                      pub={h.publicKeyBase64 ?? 'null (native X25519 required)'}
+                    </span>
                   </div>
                   {h.status !== 'REVOKED' && (
                     <button
                       type="button"
                       onClick={() => handleRevoke(h.keyId)}
-                      className="text-red-700 hover:underline font-medium cursor-pointer"
+                      className="text-red-700 hover:underline font-medium cursor-pointer shrink-0"
                     >
                       {isAr ? 'إبطال' : 'Revoke'}
                     </button>
@@ -229,19 +303,27 @@ export function KeysProtocolView({
             </div>
           )}
 
-          {/* WireGuard Boundary Quick Check */}
           <div className="pt-4 border-t border-slate-200 space-y-2">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-900">
-                {isAr ? 'عقد WireGuard (منع المفتاح الخام)' : 'WireGuard Contract Check'}
+                {isAr ? 'عقد WireGuard (NOT IMPLEMENTED)' : 'WireGuard Boundary (NOT IMPLEMENTED)'}
               </span>
-              <button
-                type="button"
-                onClick={handleWireGuardRawKeyTest}
-                className="text-xs font-medium text-[#1E40AF] hover:underline cursor-pointer"
-              >
-                {isAr ? 'اختبر تمرير مفتاح خام' : 'Test Raw Key Rejection'}
-              </button>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => handleWireGuardCheck('raw')}
+                  className="text-xs font-medium text-[#1E40AF] hover:underline cursor-pointer"
+                >
+                  {isAr ? 'رفض مفتاح خام' : 'Reject Raw Key'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleWireGuardCheck('execute')}
+                  className="text-xs font-medium text-amber-800 hover:underline cursor-pointer"
+                >
+                  {isAr ? 'محاولة إنشاء جلسة' : 'Try prepareSession()'}
+                </button>
+              </div>
             </div>
             {wgCheckMsg && (
               <p className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs font-mono text-red-800" dir="ltr">
@@ -251,14 +333,13 @@ export function KeysProtocolView({
           </div>
         </section>
 
-        {/* Server Import Validator */}
         <section className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-900">
-              {isAr ? 'استيراد مخطط خادم محلي (Offline Fixture)' : 'Offline Server Schema Validator'}
+              {isAr ? 'استيراد خادم موقّع بـ Ed25519' : 'Signed Server Import (Ed25519 TrustRootStore)'}
             </h2>
-            <span className="text-xs text-amber-700 font-medium">
-              {isAr ? 'غير متصل فعلياً' : 'Non-live test fixture'}
+            <span className="text-xs text-slate-500 font-mono" dir="ltr">
+              roots={trustStore.listKeys().length}
             </span>
           </div>
 
@@ -268,7 +349,7 @@ export function KeysProtocolView({
             value={serverJson}
             onChange={(e) => setServerJson(e.target.value)}
             dir="ltr"
-            className="w-full p-3 font-mono text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/30"
+            className="w-full p-3 font-mono text-xs bg-slate-50 border border-slate-300 rounded-lg"
           />
 
           <div className="flex flex-wrap gap-2">
@@ -281,14 +362,19 @@ export function KeysProtocolView({
             </button>
             <button
               type="button"
+              onClick={handleSignWithEphemeralEd25519}
+              className="px-3.5 py-2 text-xs font-medium text-[#1E40AF] bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg cursor-pointer"
+            >
+              {isAr ? 'توقيع بمفتاح Ed25519 مؤقت' : 'Sign with Ephemeral Ed25519'}
+            </button>
+            <button
+              type="button"
               onClick={() =>
-                setServerJson(
-                  '{"__proto__":{"tampered":true},"serverId":"bad-01","endpoint":"127.0.0.1:0"}'
-                )
+                setServerJson('{"nested":{"__proto__":{"tampered":true}},"serverId":"bad-01"}')
               }
               className="px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
             >
-              {isAr ? 'حمولة __proto__ تالفة' : 'Load Malformed Payload'}
+              {isAr ? 'حمولة __proto__ متداخلة' : 'Nested __proto__'}
             </button>
           </div>
 
@@ -308,9 +394,9 @@ export function KeysProtocolView({
           {importedServers.length > 0 && (
             <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
               {importedServers.map((s) => (
-                <div key={s.serverId} className="px-3 py-2 flex items-center justify-between text-xs font-mono" dir="ltr">
-                  <span className="text-slate-800">{s.serverId} · {s.endpoint}</span>
-                  <span className="text-slate-500">{s.healthState}</span>
+                <div key={s.serverId} className="px-3 py-2 flex items-center justify-between gap-2 text-xs font-mono" dir="ltr">
+                  <span className="text-slate-800 truncate">{s.serverId} · {s.authenticityStatus}</span>
+                  <span className="text-slate-500 shrink-0">{s.healthState}</span>
                 </div>
               ))}
             </div>
@@ -318,13 +404,12 @@ export function KeysProtocolView({
         </section>
       </div>
 
-      {/* Redacted Diagnostics Preview */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-900">
             {isAr ? 'سجل التشخيص المنقّح (صفر أسرار)' : 'Redacted Diagnostics Log (Zero Secrets)'}
           </h2>
-          <span className="text-xs font-mono text-slate-500" dir="ltr">privateKey → [REDACTED]</span>
+          <span className="text-xs font-mono text-slate-500" dir="ltr">PEM · Bearer · WG → [REDACTED]</span>
         </div>
         {logEntries.length === 0 ? (
           <p className="p-5 text-xs text-slate-500 text-center">

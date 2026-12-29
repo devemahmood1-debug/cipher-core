@@ -3,14 +3,19 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_DNS_CONFIG,
   DnsEngine,
+  KeyManagementEngine,
+  ResourceManager,
   RoutingEngine,
   SECURE_DEFAULT_POLICY,
   SecurityEngine,
+  TunnelEngine,
   TunnelState,
   parseCidr,
+  redactString,
   validatePolicy,
   validatePublicKey,
 } from '../../core';
+import { createSimulatedOfflineBackend } from '../../platform';
 
 test('Regression: leading zeros in IPv4 octets must be rejected (avoid octal ambiguity)', () => {
   assert.equal(parseCidr('010.0.0.1/24').ok, false);
@@ -54,6 +59,7 @@ test('Regression: IPV4_ONLY policy blackholes IPv6 egress packets in SecurityEng
     ipStackMode: 'IPV4_ONLY',
   });
   assert.equal(policyRes.ok, true);
+  if (!policyRes.ok) return;
   const sec = new SecurityEngine(policyRes.value);
   const decision = sec.evaluatePacket(
     { destinationIp: '2001:db8::1', protocol: 'TCP' },
@@ -81,11 +87,11 @@ test('Regression: duplicate DNS resolvers are rejected', () => {
 });
 
 test('Regression: disconnect() immediately following queued connect() cancels the queued connect', async () => {
-  const { ResourceManager, TunnelEngine } = await import('../../core');
   const resources = new ResourceManager();
-  const engine = new TunnelEngine({ resources });
+  const engine = new TunnelEngine({ resources, allowSimulatedBackend: true });
+  const backend = createSimulatedOfflineBackend({ connectDelayMs: 15 });
 
-  const c1 = engine.connect({ onConnect: async () => new Promise((r) => setTimeout(r, 10)) });
+  const c1 = engine.connect(backend);
   const d1 = engine.disconnect();
   await Promise.allSettled([c1, d1]);
 
@@ -93,12 +99,36 @@ test('Regression: disconnect() immediately following queued connect() cancels th
   resources.assertNoLeaks();
 });
 
-test('Regression: redactString scrubs standalone WireGuard base64 keys at end of string without prefix', async () => {
-  const { redactString } = await import('../../core');
+test('Regression: redactString scrubs standalone WireGuard base64 keys at end of string without prefix', () => {
   const key = 'ZGVhZGJlZWZkZWFkYmVlZmRlYWRiZWVmZGVhZGJlZXY=';
   assert.equal(redactString(key), '[REDACTED]');
   assert.equal(redactString(`leaked ${key} here`), 'leaked [REDACTED] here');
   assert.equal(redactString(`trailing ${key}`), 'trailing [REDACTED]');
 });
 
+test('Regression: dev key slot never returns a random fake publicKeyBase64', () => {
+  const keys = new KeyManagementEngine();
+  const slot = keys.generateDevKeySlot();
+  assert.equal(slot.ok, true);
+  if (!slot.ok) return;
+  assert.equal(slot.value.publicKeyBase64, null);
+});
 
+test('Regression: boolean isTunnelControlEndpoint injection cannot bypass Kill Switch', () => {
+  const sec = new SecurityEngine();
+  const hostile = {
+    destinationIp: '198.51.100.5',
+    protocol: 'UDP',
+    isTunnelControlEndpoint: true,
+  } as unknown as Parameters<SecurityEngine['evaluatePacket']>[0];
+  const d = sec.evaluatePacket(hostile, {
+    tunnelState: TunnelState.DISCONNECTED,
+    tunInterfaceUp: false,
+    dnsHealthy: false,
+    network: 'WIFI',
+    configTampered: false,
+    ipv4RouteHealthy: false,
+    ipv6RouteHealthy: false,
+  });
+  assert.equal(d.verdict, 'DROP');
+});

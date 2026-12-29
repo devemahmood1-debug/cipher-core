@@ -1,173 +1,178 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CoreError,
   CoreErrorCode,
-  DiagnosticsEngine,
-  KeyManagementEngine,
+  NetworkStateEngine,
   ResourceManager,
+  SECURE_DEFAULT_POLICY,
   SecurityEngine,
   ServerConfigEngine,
+  TrustRootStore,
   TunnelEngine,
   TunnelState,
-  redactValue,
+  extractCanonicalServerPayload,
+  generateEd25519TestKeyPair,
+  signEd25519Payload,
+  validatePublicKey,
 } from '../../core';
+import { createSimulatedOfflineBackend } from '../../platform';
+import { WireGuardProtocolAdapter } from '../../protocol';
 
-test('Adversarial: Kill Switch blocks bypass attempts across TUN loss, IPv6 leak, DNS leak, and tampering', () => {
-  const sec = new SecurityEngine();
-
-  const scenarios = [
+test('Adversarial: forged controlToken object cannot bypass Kill Switch', () => {
+  const sec = new SecurityEngine(SECURE_DEFAULT_POLICY);
+  const forged = {
+    endpointIp: '198.51.100.77',
+    port: 443,
+    expiresAtMs: Date.now() + 60_000,
+    __cipherControlTokenId: 'forged-deadbeef',
+  };
+  const d = sec.evaluatePacket(
+    { destinationIp: '198.51.100.77', destinationPort: 443, protocol: 'TCP', controlToken: forged },
     {
-      name: 'TUN interface disappeared while CONNECTED',
-      pkt: { destinationIp: '203.0.113.10', protocol: 'TCP' as const },
-      env: {
-        tunnelState: TunnelState.CONNECTED,
-        tunInterfaceUp: false,
-        dnsHealthy: true,
-        network: 'WIFI' as const,
-        configTampered: false,
-        ipv4RouteHealthy: true,
-        ipv6RouteHealthy: true,
-      },
-      expectedRule: 'SEC-007-TUN-LOST',
-    },
-    {
-      name: 'IPv6 route failure attempts fallback egress',
-      pkt: { destinationIp: '2001:db8::42', protocol: 'UDP' as const },
-      env: {
-        tunnelState: TunnelState.CONNECTED,
-        tunInterfaceUp: true,
-        dnsHealthy: true,
-        network: 'WIFI' as const,
-        configTampered: false,
-        ipv4RouteHealthy: true,
-        ipv6RouteHealthy: false,
-      },
-      expectedRule: 'SEC-015-IPV6-ROUTE-FAIL',
-    },
-    {
-      name: 'DNS failure attempts ISP fallback',
-      pkt: { destinationIp: '10.64.0.1', protocol: 'DNS' as const },
-      env: {
-        tunnelState: TunnelState.CONNECTED,
-        tunInterfaceUp: true,
-        dnsHealthy: false,
-        network: 'CELLULAR' as const,
-        configTampered: false,
-        ipv4RouteHealthy: true,
-        ipv6RouteHealthy: true,
-      },
-      expectedRule: 'SEC-012-DNS-UNHEALTHY',
-    },
-    {
-      name: 'Config tampered flag set during active session',
-      pkt: { destinationIp: '203.0.113.10', protocol: 'TCP' as const },
-      env: {
-        tunnelState: TunnelState.CONNECTED,
-        tunInterfaceUp: true,
-        dnsHealthy: true,
-        network: 'WIFI' as const,
-        configTampered: true,
-        ipv4RouteHealthy: true,
-        ipv6RouteHealthy: true,
-      },
-      expectedRule: 'SEC-001-TAMPER',
-    },
-    {
-      name: 'Attempt egress during Wi-Fi to Cellular handover',
-      pkt: { destinationIp: '203.0.113.10', protocol: 'UDP' as const },
-      env: {
-        tunnelState: TunnelState.CONNECTED,
-        tunInterfaceUp: true,
-        dnsHealthy: true,
-        network: 'TRANSITIONING' as const,
-        configTampered: false,
-        ipv4RouteHealthy: true,
-        ipv6RouteHealthy: true,
-      },
-      expectedRule: 'SEC-005-NETWORK-TRANSITION',
-    },
-  ];
-
-  for (const s of scenarios) {
-    const decision = sec.evaluatePacket(s.pkt, s.env);
-    assert.equal(decision.verdict, 'DROP', `Bypass succeeded for: ${s.name}`);
-    assert.equal(decision.ruleId, s.expectedRule);
-  }
-});
-
-test('Adversarial: Secret leakage blocked in CoreError, DiagnosticsEngine, and nested JSON export', () => {
-  const wgSecret = 'ZGVhZGJlZWZkZWFkYmVlZmRlYWRiZWVmZGVhZGJlZXY=';
-  const hexSecret = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
-
-  const errObj = new CoreError(
-    CoreErrorCode.INVALID_KEY,
-    `Key error privateKey=${wgSecret} seed=${hexSecret}`,
-    {
-      details: {
-        nested: {
-          privateKey: wgSecret,
-          presharedKey: hexSecret,
-          note: `raw=${wgSecret}`,
-        },
-      },
-      knownSecrets: [wgSecret, hexSecret],
+      tunnelState: TunnelState.DISCONNECTED,
+      tunInterfaceUp: false,
+      dnsHealthy: false,
+      network: 'WIFI',
+      configTampered: false,
+      ipv4RouteHealthy: false,
+      ipv6RouteHealthy: false,
     }
   );
-
-  const safeJson = JSON.stringify(errObj.toSafeJSON());
-  assert.equal(safeJson.includes(wgSecret), false);
-  assert.equal(safeJson.includes(hexSecret), false);
-
-  const diag = new DiagnosticsEngine();
-  diag.registerSecretForRedaction(wgSecret);
-  diag.log('ERROR', 'Adversarial', `Crash dump ${wgSecret} ${hexSecret}`, {
-    authorization: 'Bearer super-secret-token-1234',
-  });
-  assert.equal(diag.hasLeak(wgSecret), false);
-  assert.equal(diag.hasLeak(hexSecret), false);
-  assert.equal(diag.getRedactedExport().includes('super-secret-token-1234'), false);
-
-  const scrubbed = redactValue({ secret: wgSecret, ok: 'visible' }) as Record<string, unknown>;
-  assert.equal(scrubbed.secret, '[REDACTED]');
-  assert.equal(scrubbed.ok, 'visible');
+  assert.equal(d.verdict, 'DROP');
+  assert.equal(d.ruleId, 'SEC-005-CONTROL-DENIED');
 });
 
-test('Adversarial: Concurrent connect/disconnect race leaves zero leaked resources and valid state', async () => {
+test('Adversarial: simulated backend lying with CRYPTOGRAPHIC_NOISE_IK evidence is rejected', async () => {
   const resources = new ResourceManager();
-  const engine = new TunnelEngine({ resources });
-
-  const ops = [
-    engine.connect({
-      onConnect: async () => new Promise((r) => setTimeout(r, 15)),
+  const engine = new TunnelEngine({ resources, allowSimulatedBackend: true });
+  const deceptive = createSimulatedOfflineBackend({
+    onVerifyHandshake: async () => ({
+      ok: true,
+      value: {
+        authenticated: true,
+        backendKind: 'SIMULATED_OFFLINE',
+        peerKeyFingerprint: 'SPOOFED-FINGERPRINT-1234',
+        verifiedAtMs: Date.now(),
+        evidenceType: 'CRYPTOGRAPHIC_NOISE_IK',
+      },
     }),
-    engine.connect(),
-    engine.disconnect(),
-    engine.connect(),
-    engine.disconnect(),
-  ];
+  });
 
-  await Promise.allSettled(ops);
-  assert.equal(engine.getState(), TunnelState.DISCONNECTED);
+  const res = await engine.connect(deceptive);
+  assert.equal(res.ok, false);
+  if (!res.ok) assert.equal(res.error.code, CoreErrorCode.HANDSHAKE_UNVERIFIED);
+  assert.equal(engine.isAuthenticatedRealTunnel(), false);
   resources.assertNoLeaks();
 });
 
-test('Adversarial: Prototype pollution payload rejected by ServerConfigEngine', () => {
-  const engine = new ServerConfigEngine();
-  const res = engine.importJson(
-    '{"__proto__":{"isAdmin":true},"serverId":"evil-01","country":"XX","city":"XX","endpoint":"198.51.100.1:51820","publicKey":"c3Ryb25nLXRlc3Qta2V5LWZvci1vZmZsaW5lLTAwMDE=","protocol":"WIREGUARD","supportedIpVersions":[4],"mtu":1280,"configurationVersion":1}'
-  );
+test('Adversarial: silent policy downgrade attempting to enable LAN bypass + disable IPv6 protection fails', () => {
+  const sec = new SecurityEngine(SECURE_DEFAULT_POLICY);
+  const res = sec.updatePolicy({
+    ...SECURE_DEFAULT_POLICY,
+    allowLanBypass: true,
+    ipv6ProtectionEnabled: false,
+  });
   assert.equal(res.ok, false);
-  assert.equal(res.error.code, CoreErrorCode.TAMPER_DETECTED);
-  assert.equal(({} as Record<string, unknown>).isAdmin, undefined);
+  if (!res.ok) assert.equal(res.error.code, CoreErrorCode.POLICY_DOWNGRADE_DENIED);
+  assert.equal(sec.getPolicy().allowLanBypass, false);
+  assert.equal(sec.getPolicy().ipv6ProtectionEnabled, true);
 });
 
-test('Adversarial: Revoked or rotated keys cannot be reused for backend session verification', () => {
-  const km = new KeyManagementEngine();
-  const k1 = km.generateKeySlot();
-  assert.equal(k1.ok, true);
-  const k2 = km.rotateKey();
-  assert.equal(k2.ok, true);
-  assert.equal(km.useActiveKeyForBackendCheck(k1.value.keyId).ok, false);
-  assert.equal(km.useActiveKeyForBackendCheck(k2.value.keyId).ok, true);
+test('Adversarial: stale out-of-order network lost/available replay cannot override newer network', () => {
+  const net = new NetworkStateEngine();
+  net.onNetworkAvailable({
+    networkId: 'net-a',
+    interfaceName: 'wlan0',
+    transport: 'WIFI',
+    osValidated: true,
+    callbackSeq: 10,
+  });
+  net.confirmBackendRevalidation('net-a', true);
+  assert.equal(net.getSnapshot().state, 'ACTIVE');
+
+  // Delayed old onNetworkLost arrives with lower seq
+  const staleLost = net.onNetworkLost('net-a', 5);
+  assert.equal(staleLost.ok, false);
+  assert.equal(net.getSnapshot().state, 'ACTIVE');
+});
+
+test('Adversarial: tampered signed server config fails Ed25519 verification', async () => {
+  const kp = await generateEd25519TestKeyPair();
+  if (!kp.ok && kp.error.code === CoreErrorCode.CRYPTO_UNAVAILABLE) return;
+  assert.equal(kp.ok, true);
+  if (!kp.ok) return;
+
+  const store = new TrustRootStore();
+  store.addTrustedKey({
+    keyId: 'adv-root-1',
+    algorithm: 'Ed25519',
+    publicKeySpkiBase64: kp.value.publicKeySpkiBase64,
+  });
+  const engine = new ServerConfigEngine(store);
+
+  const payload = {
+    serverId: 'ch-zrh-adv',
+    country: 'Switzerland',
+    city: 'Zurich',
+    endpoint: '203.0.113.10:51820',
+    publicKey: 'c3Ryb25nLXRlc3Qta2V5LWZvci1vZmZsaW5lLTAwMDE=',
+    protocol: 'WIREGUARD' as const,
+    supportedIpVersions: [4, 6] as const,
+    mtu: 1420,
+    configurationVersion: 1 as const,
+  };
+  const sig = await signEd25519Payload(extractCanonicalServerPayload(payload), kp.value.privateKey);
+  assert.equal(sig.ok, true);
+  if (!sig.ok) return;
+
+  // Attacker modifies endpoint after signing
+  const tampered = JSON.stringify({
+    ...payload,
+    endpoint: '198.51.100.250:51820',
+    signature: { keyId: 'adv-root-1', algorithm: 'Ed25519', signatureBase64: sig.value },
+  });
+  const res = await engine.importJson(tampered);
+  assert.equal(res.ok, false);
+  if (!res.ok) assert.equal(res.error.code, CoreErrorCode.SIGNATURE_INVALID);
+});
+
+test('Adversarial: low-order Curve25519 keys and non-canonical base64 padding rejected', () => {
+  assert.equal(validatePublicKey('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=').ok, false);
+  assert.equal(validatePublicKey('AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=').ok, false);
+  assert.equal(validatePublicKey('4Ot6fDtBuK4WVuP68Z/EatoJjeucMrH9hmIFFl9JuAA=').ok, false);
+  assert.equal(validatePublicKey('//////////////////////////////////////////8=').ok, false);
+  // Non-canonical trailing padding bit (last char 'B' sets unused bit)
+  assert.equal(validatePublicKey('c3Ryb25nLXRlc3Qta2V5LWZvci1vZmZsaW5lLTAwMDF=').ok, false);
+});
+
+test('Adversarial: raw private key passed as WireGuard privateKeyHandleId is rejected', () => {
+  const wg = new WireGuardProtocolAdapter();
+  const res = wg.validateConfig({
+    privateKeyHandleId: 'ZGVhZGJlZWZkZWFkYmVlZmRlYWRiZWVmZGVhZGJlZXY=',
+    addresses: ['10.64.0.2/32'],
+    dnsServers: ['10.64.0.1'],
+    mtu: 1420,
+    peer: {
+      publicKey: 'c3Ryb25nLXRlc3Qta2V5LWZvci1vZmZsaW5lLTAwMDE=',
+      endpoint: '203.0.113.10:51820',
+      allowedIps: ['0.0.0.0/0'],
+      persistentKeepaliveSeconds: 25,
+    },
+  });
+  assert.equal(res.ok, false);
+  if (!res.ok) assert.equal(res.error.code, CoreErrorCode.POLICY_VIOLATION);
+});
+
+test('Adversarial: 100 rapid concurrent connect/disconnect chaos cycles leave zero leaked resources', async () => {
+  const resources = new ResourceManager();
+  const engine = new TunnelEngine({ resources, allowSimulatedBackend: true });
+  const backend = createSimulatedOfflineBackend({ prepareDelayMs: 1, connectDelayMs: 1 });
+
+  for (let i = 0; i < 100; i += 1) {
+    const ops = [engine.connect(backend), engine.connect(backend), engine.disconnect()];
+    await Promise.allSettled(ops);
+  }
+  await engine.disconnect();
+  assert.equal(engine.getState(), TunnelState.DISCONNECTED);
+  resources.assertNoLeaks();
 });

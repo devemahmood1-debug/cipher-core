@@ -1,13 +1,19 @@
-# Android Platform Boundary (`/android/`)
+# Android Integration Boundary
 
-These Kotlin files define the **Phase 4 Android Integration Boundary** for AARAG VPN CORE:
+**Status: `NOT IMPLEMENTED` / `REQUIRES ANDROID DEVICE TESTING`**
 
-- `AndroidManifest.xml` — Least-privilege permissions, `allowBackup="false"`, `BIND_VPN_SERVICE`, `SUPPORTS_ALWAYS_ON`.
-- `AaragVpnService.kt` — Serialized `VpnService` lifecycle boundary using `Mutex`, `setBlocking(true)` fail-closed TUN setup, IPv6 blackhole on IPv4-only profiles, and deterministic cleanup in `onRevoke()` / `onDestroy()`.
-- `KeystoreManager.kt` — Hardware-backed Android Keystore boundary (AES-256-GCM master key wrapper; no plaintext key storage or logging).
-- `NetworkTransitionMonitor.kt` — `ConnectivityManager.NetworkCallback` boundary with explicit `Transitioning` fail-closed state between Wi-Fi and Cellular handovers.
+The files in `/android/` define the intended platform boundary for integrating `CIPHER-CORE` with Android's `VpnService`, `ConnectivityManager`, and `Keystore`.
 
-## Verification Status (Honest Reporting)
-- **NOT compiled with Gradle / Android SDK** in this web/Node.js workspace.
-- **NOT tested on a physical Android device or emulator**.
-- Permission denial, Doze/battery optimization, process recreation, Always-On VPN lockdown, and real packet capture (`tcpdump` / Wireshark) remain **pending Android device verification**.
+## What Is Present
+- `AaragVpnService.kt`: Architectural boundary enforcing `START_NOT_STICKY` fail-closed command handling, `Mutex` + `AtomicReference` + generation-guarded teardown, `setBlocking(true)`, and IPv6 blackhole route when IPv4-only.
+- `NetworkTransitionMonitor.kt`: Fail-closed transition monitor that holds `Transitioning`/`Revalidating` until explicit backend revalidation succeeds on the matching active network handle (monotonic callback ordering).
+- `KeystoreManager.kt`: Hardware Keystore boundary contract (not verified).
+- `AndroidManifest.xml` & `res/xml/data_extraction_rules.xml`: Least-privilege manifest with backups and device transfer disabled.
+
+## What Is NOT Present / NOT Verified
+- No Android Gradle project (`build.gradle.kts`, `settings.gradle.kts`, `gradlew`).
+- No compilation against Android SDK / Kotlin compiler in this workspace.
+- No foreground notification channel implementation.
+- No native WireGuard JNI / Go / Rust backend linked.
+- No Always-On VPN / Lockdown verification on physical Android hardware.
+- No battery/Doze/background kill or Wi-Fi ↔ Cellular handoff measurements on real devices.

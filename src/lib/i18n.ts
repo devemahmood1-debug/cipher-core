@@ -17,50 +17,41 @@ export interface Copy {
   langSwitch: string;
   menuLabel: string;
   closeMenu: string;
-  verifiedOffline: string;
-  pendingDevice: string;
-  notStarted: string;
 }
 
 export const COPY: Record<Lang, Copy> = {
   ar: {
-    brand: 'AARAG VPN CORE',
-    offlineScope: 'نواة مستقلة معزولة محلياً دون اتصال خارجي',
+    brand: 'CIPHER-CORE',
+    offlineScope: 'نواة VPN مستقلة (Offline-First · سلالة AARAG)',
     runSuite: 'تشغيل الفحوصات',
     runningSuite: 'جارٍ التشغيل...',
     nav: {
       overview: 'نظرة عامة',
-      tunnel: 'محرك الأنفاق',
+      tunnel: 'محرك الأنفاق (9 حالات)',
       security: 'الأمان و Kill Switch',
       routing: 'التوجيه و DNS',
-      keys: 'المفاتيح والبروتوكول',
+      keys: 'المفاتيح و Ed25519',
       verification: 'الاختبارات والتوثيق',
     },
     langSwitch: 'EN',
     menuLabel: 'فتح القائمة',
     closeMenu: 'إغلاق القائمة',
-    verifiedOffline: 'تم التحقق محلياً',
-    pendingDevice: 'بانتظار بيئة Android',
-    notStarted: 'لم يبدأ بعد',
   },
   en: {
-    brand: 'AARAG VPN CORE',
-    offlineScope: 'Independent offline-first VPN core architecture',
+    brand: 'CIPHER-CORE',
+    offlineScope: 'Independent offline-first VPN core (AARAG lineage)',
     runSuite: 'Run Suite',
     runningSuite: 'Running...',
     nav: {
       overview: 'Overview',
-      tunnel: 'Tunnel Engine',
+      tunnel: 'Tunnel Engine (9-State)',
       security: 'Security & Kill Switch',
       routing: 'Routing & DNS',
-      keys: 'Keys & Protocol',
+      keys: 'Keys & Ed25519',
       verification: 'Verification & Docs',
     },
     langSwitch: 'AR',
     menuLabel: 'Open menu',
     closeMenu: 'Close menu',
-    verifiedOffline: 'Verified Offline',
-    pendingDevice: 'Pending Android',
-    notStarted: 'Not Started',
   },
 };

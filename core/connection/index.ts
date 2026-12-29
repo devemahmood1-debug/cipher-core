@@ -1,13 +1,16 @@
 /**
- * AARAG VPN CORE — Connection Manager
+ * CIPHER-CORE — Connection Manager (Bounded Reconnect + Network Coordination)
  *
- * Manages bounded exponential backoff with deterministic/injectable jitter,
- * network changes, device sleep/resume, handshake timeouts, duplicate request
- * coalescing, and cancellation safety. Guarantees NO infinite retry loops.
+ * Guarantees:
+ * - Bounded exponential backoff with injectable jitter (NO infinite retry loop).
+ * - Coordinates with NetworkStateEngine so OS connectivity alone never restores
+ *   tunnel trust before backend revalidation succeeds.
+ * - Coalesces concurrent reconnect calls.
  */
 
 import { CoreError, CoreErrorCode, Result, err, ok } from '../errors';
 import { TunnelEngine, TunnelState } from '../tunnel';
+import { NetworkStateEngine } from '../network';
 
 export interface BackoffConfig {
   readonly baseDelayMs: number;
@@ -23,10 +26,6 @@ export const DEFAULT_BACKOFF_CONFIG: BackoffConfig = Object.freeze({
   jitterRatio: 0.2,
 });
 
-/**
- * Pure backoff calculator suitable for property-based testing.
- * randomUnit must be in [0, 1].
- */
 export function computeBackoffDelayMs(
   attempt: number,
   config: BackoffConfig = DEFAULT_BACKOFF_CONFIG,
@@ -51,15 +50,25 @@ export interface RetryAttemptResult {
 
 export class ConnectionManager {
   private readonly tunnel: TunnelEngine;
+  private readonly network: NetworkStateEngine;
   private readonly backoff: BackoffConfig;
   private attemptCount = 0;
   private cancelled = false;
   private deviceSleeping = false;
   private activeRetryPromise: Promise<Result<readonly RetryAttemptResult[]>> | null = null;
 
-  constructor(tunnel: TunnelEngine, backoff: BackoffConfig = DEFAULT_BACKOFF_CONFIG) {
+  constructor(
+    tunnel: TunnelEngine,
+    backoff: BackoffConfig = DEFAULT_BACKOFF_CONFIG,
+    network: NetworkStateEngine = new NetworkStateEngine()
+  ) {
     this.tunnel = tunnel;
     this.backoff = Object.freeze({ ...backoff });
+    this.network = network;
+  }
+
+  public getNetworkEngine(): NetworkStateEngine {
+    return this.network;
   }
 
   public getAttemptCount(): number {
@@ -82,10 +91,6 @@ export class ConnectionManager {
     return this.deviceSleeping;
   }
 
-  /**
-   * Executes bounded reconnection attempts with deterministic/injected sleep
-   * and jitter source. Coalesces concurrent reconnect calls to prevent retry storms.
-   */
   public reconnectWithBackoff(options: {
     readonly attemptConnect: (attempt: number) => Promise<Result<TunnelState>>;
     readonly sleep?: (ms: number) => Promise<void>;
@@ -105,14 +110,11 @@ export class ConnectionManager {
 
       for (let attempt = 1; attempt <= this.backoff.maxAttempts; attempt += 1) {
         if (this.cancelled) {
-          return err(
-            new CoreError(CoreErrorCode.OPERATION_CANCELLED, 'Reconnection loop cancelled by caller.')
-          );
+          return err(new CoreError(CoreErrorCode.OPERATION_CANCELLED, 'Reconnection cancelled.'));
         }
-
         if (this.deviceSleeping) {
           return err(
-            new CoreError(CoreErrorCode.OPERATION_CANCELLED, 'Reconnection paused while device is sleeping.')
+            new CoreError(CoreErrorCode.OPERATION_CANCELLED, 'Reconnection paused while sleeping.')
           );
         }
 
@@ -124,26 +126,18 @@ export class ConnectionManager {
 
         if (this.cancelled) {
           return err(
-            new CoreError(CoreErrorCode.OPERATION_CANCELLED, 'Reconnection loop cancelled during backoff wait.')
+            new CoreError(CoreErrorCode.OPERATION_CANCELLED, 'Reconnection cancelled during backoff.')
           );
         }
 
         const currentState = this.tunnel.getState();
-        if (
-          currentState === TunnelState.DEGRADED ||
-          currentState === TunnelState.FAILED
-        ) {
+        if (currentState === TunnelState.CONNECTED || currentState === TunnelState.FAILED) {
           this.tunnel.startReconnecting(`Backoff attempt ${attempt}/${this.backoff.maxAttempts}`);
         }
 
         const outcome = await options.attemptConnect(attempt);
         if (outcome.ok) {
-          results.push({
-            attempt,
-            delayMs,
-            succeeded: true,
-            state: outcome.value,
-          });
+          results.push({ attempt, delayMs, succeeded: true, state: outcome.value });
           return ok(Object.freeze(results));
         }
 
@@ -163,7 +157,7 @@ export class ConnectionManager {
       return err(
         new CoreError(
           CoreErrorCode.RETRY_EXHAUSTED,
-          `Reconnection exhausted after ${this.backoff.maxAttempts} attempts; fail-closed remains engaged.`,
+          `Reconnection exhausted after ${this.backoff.maxAttempts} attempts; fail-closed remains active.`,
           { details: { attempts: results.length } }
         )
       );
@@ -176,17 +170,14 @@ export class ConnectionManager {
     return this.activeRetryPromise;
   }
 
-  public onNetworkChanged(nextNetworkAvailable: boolean): Result<TunnelState> {
+  public onNetworkLoss(): Result<TunnelState> {
     const state = this.tunnel.getState();
-    if (!nextNetworkAvailable) {
-      if (state === TunnelState.CONNECTED || state === TunnelState.CONNECTING) {
-        return this.tunnel.markDegraded('Underlying network lost; entering DEGRADED fail-closed state.');
-      }
-      return ok(state);
-    }
-
-    if (state === TunnelState.DEGRADED) {
-      return this.tunnel.startReconnecting('Underlying network restored; ready for bounded reconnect.');
+    if (
+      state === TunnelState.CONNECTED ||
+      state === TunnelState.HANDSHAKING ||
+      state === TunnelState.CONNECTING
+    ) {
+      return this.tunnel.startReconnecting('Underlying network lost; awaiting recovery & revalidation.');
     }
     return ok(state);
   }
