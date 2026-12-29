@@ -54,7 +54,7 @@ The adapter reports per-peer:
 - `latestHandshakeEpochMillis` from the official WireGuard backend's `Statistics.PeerStats`;
 - peer RX/TX byte counters.
 
-Use `WireGuardSnapshot.hasFreshHandshake(peerFingerprint, nowEpochMillis, maxAgeMillis)` with an explicit caller-selected freshness window. The adapter does not invent a default threshold.
+Use `WireGuardSnapshot.hasFreshHandshake(peerFingerprint, nowEpochMillis, maxAgeMillis)` with an explicit caller-selected freshness window. The adapter does not invent a default threshold. A peer's timestamp can remain zero until traffic causes a handshake; this controller does not generate synthetic probe traffic.
 
 **Never equate `Tunnel.State.UP` with an authenticated peer or CYBER `CONNECTED`.** The final CYBER state machine still requires its signed native attestation envelope, session/network generation binding, and anti-replay checks. This module does not yet produce that envelope and is not yet wired into `CyberCore.connectWithProtocol()`.
 
