@@ -112,6 +112,8 @@ test('CyberCore: disposal is idempotent, terminal, and releases owned resources'
   assert.equal(core.getResourceSnapshot().disposed, true);
   assert.equal(core.getNetworkSnapshot().state, 'UNAVAILABLE');
   assert.equal(core.getState(), TunnelState.DISCONNECTED);
+  assert.deepEqual(core.listAdapters(), []);
+  assert.equal(core.resolveAdapter('WIREGUARD', 'UDP').reason, 'UNKNOWN_PROTOCOL');
   assert.deepEqual(await core.disconnect(), first.tunnel);
   assert.throws(() => core.registerProtocol(protocol), /disposed/);
   assert.throws(() => core.connect(), /disposed/);
