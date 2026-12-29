@@ -8,7 +8,7 @@ import { type CorePolicy } from './policy/index.js';
 import { ResourceManager, type ResourceSnapshot } from './resources/index.js';
 import { RoutingEngine, type RoutingEngineInput, type RoutingPlan } from './routing/index.js';
 import { SecurityEngine } from './security/index.js';
-import { TunnelEngine, type TunnelBackendDriver, type TunnelEngineOptions, type TunnelState } from './tunnel/index.js';
+import { TunnelEngine, type BackendKind, type TunnelBackendDriver, type TunnelEngineOptions, type TunnelState, type TransitionRecord } from './tunnel/index.js';
 
 export interface CyberCoreResourceLimits {
   readonly maxActiveResources?: number;
