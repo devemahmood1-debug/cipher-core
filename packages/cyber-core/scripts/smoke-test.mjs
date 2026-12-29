@@ -53,9 +53,9 @@ try {
   run('npm', ['install', '--offline', '--no-audit', '--no-fund', '--ignore-scripts', '--prefix', consumerRoot, tarballPath], packageRoot);
 
   writeFileSync(join(consumerRoot, 'consumer.mjs'), `import assert from 'node:assert/strict';
-import { AdapterRegistry, parseIp } from 'cyber-core';
+import { CyberCore, parseIp } from 'cyber-core';
 
-const registry = new AdapterRegistry();
+const registry = new CyberCore();
 registry.registerProtocol({
   id: 'consumer-wireguard',
   version: '0.1.0',
@@ -73,7 +73,7 @@ registry.registerTransport({
   status: 'IMPLEMENTED_AND_TESTED',
   compatibleProtocols: ['WIREGUARD'],
 });
-assert.deepEqual(registry.resolve('WIREGUARD', 'UDP'), {
+assert.deepEqual(registry.resolveAdapter('WIREGUARD', 'UDP'), {
   compatible: true,
   executable: false,
   reason: 'COMPATIBLE_BUT_NOT_ATTESTED',
