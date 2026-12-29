@@ -15,7 +15,7 @@ pnpm add "github:devemahmood1-debug/cipher-core#path:/packages/cyber-core" --all
 For reproducible builds, pin a full commit SHA:
 
 ```bash
-pnpm add "github:devemahmood1-debug/cipher-core#<commit-sha>&path:/packages/cyber-core"
+pnpm add "github:devemahmood1-debug/cipher-core#<commit-sha>&path:/packages/cyber-core" --allow-build="cyber-core@https://codeload.github.com/devemahmood1-debug/cipher-core/tar.gz/<commit-sha>#path:/packages/cyber-core"
 ```
 
 The package is self-contained under `packages/cyber-core`; its `prepare` script builds the ESM JavaScript and TypeScript declarations from its own source. It has no runtime dependencies. The Git subdirectory install is tested in CI against an immutable commit. npm registry publication is a later release step, not claimed yet.
