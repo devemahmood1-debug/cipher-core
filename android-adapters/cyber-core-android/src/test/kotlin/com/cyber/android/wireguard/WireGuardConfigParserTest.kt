@@ -2,7 +2,7 @@ package com.cyber.android.wireguard
 
 import com.wireguard.config.BadConfigException
 import com.wireguard.config.Config
-import com.wireguard.crypto.Key
+import com.wireguard.crypto.KeyFormatException
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
 import org.junit.Assert.assertEquals
@@ -16,7 +16,7 @@ class WireGuardConfigParserTest {
 
         assertEquals(1, config.peers.size)
         assertEquals("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", config.peers.first().publicKey.toBase64())
-        assertEquals(1, config.interface.addresses.size)
+        assertEquals(1, config.getInterface().addresses.size)
     }
 
     @Test
@@ -29,7 +29,7 @@ class WireGuardConfigParserTest {
 
     @Test
     fun rejectsMalformedPublicKey() {
-        assertThrows(Exception::class.java) {
+        assertThrows(KeyFormatException::class.java) {
             Key.fromBase64("not-a-wireguard-key")
         }
     }
