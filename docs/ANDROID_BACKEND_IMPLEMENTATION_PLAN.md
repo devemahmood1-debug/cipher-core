@@ -99,4 +99,4 @@ No protocol or transport is advertised as supported until all applicable gates p
 
 ## Explicit non-claims
 
-At the time this plan was written, this repository has no Android Gradle build, no integrated WireGuard/OpenVPN/IKEv2 engine, no live UDP/TCP/WSTunnel implementation, no native attestation bridge, and no physical-device leak-test evidence.
+The repository now contains an isolated Android Gradle library module at `android-adapters/cyber-core-android` using the official WireGuard tunnel AAR. It exposes backend state and per-peer handshake timestamps but is not yet wired into `CyberCore` because the signed native attestation bridge is still pending. There is no OpenVPN/IKEv2 engine, no live TCP/WSTunnel implementation, and no physical-device leak-test evidence.
