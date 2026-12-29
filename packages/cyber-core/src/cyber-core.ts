@@ -175,7 +175,6 @@ export class CyberCore {
   }
 
   public listAdapters(): readonly AdapterDescriptor[] {
-    this.assertActive();
     return this.adapterRegistry.list();
   }
 
@@ -185,7 +184,6 @@ export class CyberCore {
     encapsulation?: EncapsulationId,
     outerTransport?: TransportId
   ): CompatibilityResult {
-    this.assertActive();
     return this.adapterRegistry.resolve(protocol, protocolTransport, encapsulation, outerTransport);
   }
 
@@ -195,12 +193,10 @@ export class CyberCore {
   }
 
   public buildRoutingPlan(input: RoutingEngineInput): Result<RoutingPlan> {
-    this.assertActive();
     return this.routing.buildPlan(input);
   }
 
   public validateDnsConfig(config: DnsConfig): Result<DnsConfig> {
-    this.assertActive();
     return this.dns.validateConfig(config);
   }
 
