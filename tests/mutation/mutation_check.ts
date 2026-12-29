@@ -33,7 +33,7 @@ interface SourceMutant {
 const MUTANTS: readonly SourceMutant[] = [
   {
     id: 'MUT-SEC-01',
-    file: 'core/security/index.ts',
+    file: 'packages/cyber-core/src/security/index.ts',
     description: 'Disable Kill Switch non-CONNECTED block',
     target: 'if (this.policy.killSwitchEnabled && env.tunnelState !== TunnelState.CONNECTED) {',
     replacement: 'if (false && this.policy.killSwitchEnabled && env.tunnelState !== TunnelState.CONNECTED) {',
@@ -42,7 +42,7 @@ const MUTANTS: readonly SourceMutant[] = [
   },
   {
     id: 'MUT-SEC-02',
-    file: 'core/security/index.ts',
+    file: 'packages/cyber-core/src/security/index.ts',
     description: 'Allow unauthorized policy downgrade silently',
     target: 'if (downgrades.length > 0) {',
     replacement: 'if (false && downgrades.length > 0) {',
@@ -51,7 +51,7 @@ const MUTANTS: readonly SourceMutant[] = [
   },
   {
     id: 'MUT-SEC-03',
-    file: 'core/security/index.ts',
+    file: 'packages/cyber-core/src/security/index.ts',
     description: 'Disable fail-closed traffic block during network transition',
     target: 'if (isTransitioning && this.policy.blockDuringNetworkTransition) {',
     replacement: 'if (false && isTransitioning && this.policy.blockDuringNetworkTransition) {',
@@ -60,7 +60,7 @@ const MUTANTS: readonly SourceMutant[] = [
   },
   {
     id: 'MUT-TUN-04',
-    file: 'core/tunnel/index.ts',
+    file: 'packages/cyber-core/src/tunnel/index.ts',
     description: 'Bypass direct transition(CONNECTED) handshake gate',
     target: "if (to === TunnelState.CONNECTED) {\n      this.recordTransition(\n        this.currentState,\n        to,\n        `${reason} (blocked: verified backend handshake required)`,",
     replacement: "if (false && to === TunnelState.CONNECTED) {\n      this.recordTransition(\n        this.currentState,\n        to,\n        `${reason} (blocked: verified backend handshake required)`,",
@@ -69,7 +69,7 @@ const MUTANTS: readonly SourceMutant[] = [
   },
   {
     id: 'MUT-TUN-05',
-    file: 'core/tunnel/index.ts',
+    file: 'packages/cyber-core/src/tunnel/index.ts',
     description: 'Allow SIMULATED_OFFLINE backend when allowSimulatedBackend=false',
     target: "if (backend.kind === 'SIMULATED_OFFLINE' && !this.allowSimulatedBackend) {",
     replacement: "if (false && backend.kind === 'SIMULATED_OFFLINE' && !this.allowSimulatedBackend) {",
@@ -78,7 +78,7 @@ const MUTANTS: readonly SourceMutant[] = [
   },
   {
     id: 'MUT-TUN-06',
-    file: 'core/tunnel/index.ts',
+    file: 'packages/cyber-core/src/tunnel/index.ts',
     description: 'Allow simulated backend to spoof CRYPTOGRAPHIC_NOISE_IK evidence',
     target: "} else if (evidence.authenticated || evidence.evidenceType !== 'OFFLINE_SIMULATION_ONLY') {",
     replacement: "} else if (false && (evidence.authenticated || evidence.evidenceType !== 'OFFLINE_SIMULATION_ONLY')) {",
@@ -87,7 +87,7 @@ const MUTANTS: readonly SourceMutant[] = [
   },
   {
     id: 'MUT-NET-07',
-    file: 'core/network/index.ts',
+    file: 'packages/cyber-core/src/network/index.ts',
     description: 'Disable stale callback sequence rejection in NetworkStateEngine',
     target: 'if (event.callbackSeq <= this.lastSeq) {',
     replacement: 'if (false && event.callbackSeq <= this.lastSeq) {',
@@ -96,7 +96,7 @@ const MUTANTS: readonly SourceMutant[] = [
   },
   {
     id: 'MUT-SRV-08',
-    file: 'core/server/index.ts',
+    file: 'packages/cyber-core/src/server/index.ts',
     description: 'Accept revoked signing key in ServerConfigEngine',
     target: "if (key && key.status !== 'ACTIVE') {",
     replacement: "if (false && key && key.status !== 'ACTIVE') {",
@@ -105,7 +105,7 @@ const MUTANTS: readonly SourceMutant[] = [
   },
   {
     id: 'MUT-SRV-09',
-    file: 'core/server/index.ts',
+    file: 'packages/cyber-core/src/server/index.ts',
     description: 'Allow unsigned server config under requireSignature=true',
     target: 'if (!signature) {',
     replacement: 'if (false && !signature) {',
@@ -114,7 +114,7 @@ const MUTANTS: readonly SourceMutant[] = [
   },
   {
     id: 'MUT-KEY-10',
-    file: 'core/keys/index.ts',
+    file: 'packages/cyber-core/src/keys/index.ts',
     description: 'Disable degenerate/low-order public key rejection',
     target: 'if (allZero || allFF || KNOWN_LOW_ORDER_KEYS_BASE64.has(publicKeyBase64)) {',
     replacement: 'if (false && (allZero || allFF || KNOWN_LOW_ORDER_KEYS_BASE64.has(publicKeyBase64))) {',
@@ -123,7 +123,7 @@ const MUTANTS: readonly SourceMutant[] = [
   },
   {
     id: 'MUT-RTE-11',
-    file: 'core/routing/index.ts',
+    file: 'packages/cyber-core/src/routing/index.ts',
     description: 'Disable FULL_TUNNEL excluded CIDRs prohibition',
     target: "if (input.mode === 'FULL_TUNNEL' && input.excludedCidrs.length > 0) {",
     replacement: "if (false && input.mode === 'FULL_TUNNEL' && input.excludedCidrs.length > 0) {",
@@ -132,7 +132,7 @@ const MUTANTS: readonly SourceMutant[] = [
   },
   {
     id: 'MUT-RES-12',
-    file: 'core/resources/index.ts',
+    file: 'packages/cyber-core/src/resources/index.ts',
     description: 'Allow resource acquisition after dispose()',
     target: "if (this.disposed) {\n      throw new CoreError(\n        CoreErrorCode.RESOURCE_DISPOSED,\n        `Cannot acquire ${kind}:${label} after ResourceManager disposal.`",
     replacement: "if (false && this.disposed) {\n      throw new CoreError(\n        CoreErrorCode.RESOURCE_DISPOSED,\n        `Cannot acquire ${kind}:${label} after ResourceManager disposal.`",
@@ -141,7 +141,7 @@ const MUTANTS: readonly SourceMutant[] = [
   },
   {
     id: 'MUT-POL-14',
-    file: 'core/security/index.ts',
+    file: 'packages/cyber-core/src/security/index.ts',
     description: 'Ignore newly added excluded applications in downgrade detection',
     target: 'if (addedExclusions.length > 0)',
     replacement: 'if (false && addedExclusions.length > 0)',
@@ -150,7 +150,7 @@ const MUTANTS: readonly SourceMutant[] = [
   },
   {
     id: 'MUT-POL-15',
-    file: 'core/security/index.ts',
+    file: 'packages/cyber-core/src/security/index.ts',
     description: 'Allow weakening strict DNS failure policy',
     target: "prev.dnsLeakMode === 'STRICT_DROP_ON_FAILURE' &&\n      next.dnsLeakMode !== 'STRICT_DROP_ON_FAILURE'",
     replacement: "false && prev.dnsLeakMode === 'STRICT_DROP_ON_FAILURE' &&\n      next.dnsLeakMode !== 'STRICT_DROP_ON_FAILURE'",
@@ -159,7 +159,7 @@ const MUTANTS: readonly SourceMutant[] = [
   },
   {
     id: 'MUT-RES-16',
-    file: 'core/resources/index.ts',
+    file: 'packages/cyber-core/src/resources/index.ts',
     description: 'Allow resetCounters after terminal disposal',
     target: "if (this.disposed) {\n      throw new CoreError(\n        CoreErrorCode.RESOURCE_DISPOSED,\n        'Cannot reset counters after ResourceManager disposal; disposal is terminal.'",
     replacement: "if (false && this.disposed) {\n      throw new CoreError(\n        CoreErrorCode.RESOURCE_DISPOSED,\n        'Cannot reset counters after ResourceManager disposal; disposal is terminal.'",
@@ -168,7 +168,7 @@ const MUTANTS: readonly SourceMutant[] = [
   },
   {
     id: 'MUT-TUN-17',
-    file: 'core/tunnel/index.ts',
+    file: 'packages/cyber-core/src/tunnel/index.ts',
     description: 'Allow caller-supplied REAL backend without native attestation',
     target: "if (backend.kind === 'REAL') {",
     replacement: "if (false && backend.kind === 'REAL') {",
@@ -177,7 +177,7 @@ const MUTANTS: readonly SourceMutant[] = [
   },
   {
     id: 'MUT-POL-18',
-    file: 'core/security/index.ts',
+    file: 'packages/cyber-core/src/security/index.ts',
     description: 'Allow widening a single-stack policy to DUAL_STACK',
     target: "if (prev.ipStackMode !== 'DUAL_STACK' && next.ipStackMode === 'DUAL_STACK') {",
     replacement: "if (false && prev.ipStackMode !== 'DUAL_STACK' && next.ipStackMode === 'DUAL_STACK') {",
@@ -242,6 +242,10 @@ function main() {
     for (const dir of ['core', 'platform', 'protocol', 'tests']) {
       fs.cpSync(path.join(repoRoot, dir), path.join(tmpRoot, dir), { recursive: true });
     }
+    const canonicalCoreSource = path.join(repoRoot, 'packages', 'cyber-core', 'src');
+    const isolatedCoreSource = path.join(tmpRoot, 'packages', 'cyber-core', 'src');
+    fs.mkdirSync(path.dirname(isolatedCoreSource), { recursive: true });
+    fs.cpSync(canonicalCoreSource, isolatedCoreSource, { recursive: true });
     for (const file of ['package.json', 'tsconfig.json']) {
       const src = path.join(repoRoot, file);
       if (fs.existsSync(src)) fs.copyFileSync(src, path.join(tmpRoot, file));

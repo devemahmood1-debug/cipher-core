@@ -1,0 +1,36 @@
+{
+  "name": "cyber-core",
+  "version": "0.1.0",
+  "description": "Platform-neutral orchestration and security policy core for modular VPN applications.",
+  "type": "module",
+  "sideEffects": false,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/devemahmood1-debug/cipher-core.git",
+    "directory": "packages/cyber-core"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "typescript": "7.1.2"
+  },
+  "scripts": {
+    "prepare": "node ./scripts/build.mjs"
+  }
+}
