@@ -36,7 +36,7 @@ This repository is an offline core/workbench, not a production VPN. It has no li
 
 ## Residual risks
 
-- A caller-provided TypeScript backend driver remains an integration trust boundary. Evidence fields alone do not prove that the backend executed a genuine WireGuard Noise handshake; production integration must use a maintained native backend and a verifiable attestation path.
+- The current `TunnelEngine` rejects every caller-supplied `REAL` backend. Only explicitly opted-in `SIMULATED_OFFLINE` drivers can run in tests. Production integration still requires a maintained native backend and a verifiable attestation path; JavaScript evidence fields alone are not proof of a real Noise handshake.
 - JavaScript garbage collection may retain copies of development entropy bytes despite `fill(0)`.
 - Android lifecycle, OEM background behavior, Always-On VPN, DNS, IPv4, and IPv6 routing are not tested on physical devices.
 - No independent external cryptographic review or penetration test has been conducted.
