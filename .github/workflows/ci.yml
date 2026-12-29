@@ -19,6 +19,12 @@ jobs:
         with:
           node-version: 22
 
+      - name: Setup pnpm 12.31.0
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.31.0
+          run_install: false
+
       - name: Setup Bun 1.5.0
         uses: oven-sh/setup-bun@v2
         with:
@@ -42,6 +48,9 @@ jobs:
       - name: Smoke-test built package as an external ESM consumer
         run: npm run test:cyber-core
 
+      - name: Install CYBER Core from immutable Git subdirectory
+        run: npm run test:cyber-core:git
+
       - name: Run full offline test pyramid
         run: |
           ./node_modules/.bin/tsx --test \
@@ -61,4 +70,4 @@ jobs:
 
       - name: Secret pattern scan
         run: |
-          ! grep -rnE 'BEGIN (RSA|OPENSSH|EC|PGP|PRIVATE) KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}' core/ platform/ protocol/ src/ android/ docs/
+          ! grep -rnE 'BEGIN (RSA|OPENSSH|EC|PGP|PRIVATE) KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}' core/ packages/cyber-core/src/ platform/ protocol/ src/ android/ docs/
