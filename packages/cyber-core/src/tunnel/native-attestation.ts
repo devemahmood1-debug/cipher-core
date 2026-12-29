@@ -42,7 +42,6 @@ const DOMAIN = new TextEncoder().encode('CYBER-NATIVE-BACKEND-ATTESTATION\0');
 const TOKEN_PATTERN = /^[A-Z][A-Z0-9_-]{0,63}$/;
 const BACKEND_ID_PATTERN = /^[a-z][a-z0-9-]{1,63}$/;
 const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/;
-const HEX_PATTERN = /^[0-9a-f]{64}$/;
 const MAX_STRING_BYTES = 1024;
 const MAX_CONSUMED_NONCES = 4096;
 const MAX_PENDING_NONCES = 4096;
