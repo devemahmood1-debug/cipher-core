@@ -283,8 +283,8 @@ export class TunnelEngine {
       this.lastErrorCode = null;
       this.lastErrorMessage = null;
       if (evidence) {
-        this.activeEvidence = Object.freeze({ ...options.evidence });
-        this.activeConnectionMode = options.evidence.backendKind;
+        this.activeEvidence = Object.freeze({ ...evidence });
+        this.activeConnectionMode = evidence.backendKind;
       }
     } else if (to === TunnelState.DISCONNECTED || to === TunnelState.IDLE || to === TunnelState.FAILED) {
       this.activeEvidence = null;
