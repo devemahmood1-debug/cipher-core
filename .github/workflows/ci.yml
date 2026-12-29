@@ -40,6 +40,7 @@ jobs:
         run: |
           ./node_modules/.bin/tsx --test \
             tests/unit/core.test.ts \
+            tests/unit/adapter-registry.test.ts \
             tests/integration/lifecycle.test.ts \
             tests/property/invariants.test.ts \
             tests/fuzz/parsers.test.ts \
