@@ -220,27 +220,47 @@ export class TunnelEngine {
   }
 
   /**
-   * Direct FSM transition. Note: transitioning directly into CONNECTED via
-   * this low-level method is REJECTED unless handshake evidence is present;
-   * callers must use connect(backend) to establish a tunnel.
+   * Public state transitions can never enter CONNECTED. Runtime-supplied extra
+   * arguments are ignored; there is no public authorization flag.
    */
-  public transition(
-    to: TunnelState,
-    reason: string,
-    options?: { evidence?: HandshakeEvidence; internalAuthGate?: boolean }
-  ): Result<TunnelState> {
-    const from = this.currentState;
-
-    if (to === TunnelState.CONNECTED && !options?.internalAuthGate) {
-      this.recordTransition(from, to, `${reason} (blocked: missing verified handshake)`, 'REJECTED');
+  public transition(to: TunnelState, reason: string): Result<TunnelState> {
+    if (to === TunnelState.CONNECTED) {
+      this.recordTransition(
+        this.currentState,
+        to,
+        `${reason} (blocked: verified backend handshake required)`,
+        'REJECTED'
+      );
       return err(
         new CoreError(
           CoreErrorCode.HANDSHAKE_UNVERIFIED,
-          'Direct transition to CONNECTED is forbidden without verified backend handshake evidence.'
+          'Public transition to CONNECTED is forbidden; use the verified backend connection path.'
         )
       );
     }
+    return this.#applyTransition(to, reason);
+  }
 
+  #transitionAuthenticatedConnected(
+    evidence: HandshakeEvidence,
+    expectedKind: BackendKind
+  ): Result<TunnelState> {
+    this.validateHandshakeEvidence(evidence, expectedKind);
+    return this.#applyTransition(
+      TunnelState.CONNECTED,
+      expectedKind === 'SIMULATED_OFFLINE'
+        ? 'Connected (SIMULATED_OFFLINE — NOT a real VPN tunnel)'
+        : 'Connected with backend-supplied handshake evidence',
+      evidence
+    );
+  }
+
+  #applyTransition(
+    to: TunnelState,
+    reason: string,
+    evidence?: HandshakeEvidence
+  ): Result<TunnelState> {
+    const from = this.currentState;
     if (!this.canTransition(from, to)) {
       const record = this.recordTransition(from, to, reason, 'REJECTED');
       this.diagnostics.log(
@@ -262,7 +282,7 @@ export class TunnelEngine {
     if (to === TunnelState.CONNECTED) {
       this.lastErrorCode = null;
       this.lastErrorMessage = null;
-      if (options?.evidence) {
+      if (evidence) {
         this.activeEvidence = Object.freeze({ ...options.evidence });
         this.activeConnectionMode = options.evidence.backendKind;
       }
@@ -441,15 +461,7 @@ export class TunnelEngine {
         }
 
         const evidence = evidenceResult.value;
-        this.validateHandshakeEvidence(evidence, backend.kind);
-
-        const connectedRes = this.transition(
-          TunnelState.CONNECTED,
-          backend.kind === 'SIMULATED_OFFLINE'
-            ? 'Connected (SIMULATED_OFFLINE — NOT a real VPN tunnel)'
-            : 'Connected with verified cryptographic handshake',
-          { evidence, internalAuthGate: true }
-        );
+        const connectedRes = this.#transitionAuthenticatedConnected(evidence, backend.kind);
         return connectedRes;
       } catch (rawError) {
         const coreErr = this.normalizeError(rawError);
