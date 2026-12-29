@@ -111,12 +111,12 @@ export class CyberCore {
 
   public resolveAdapter(
     protocol: ProtocolId,
-    transport: TransportId,
+    protocolTransport: TransportId,
     encapsulation?: EncapsulationId,
     outerTransport?: TransportId
   ): CompatibilityResult {
     this.assertActive();
-    return this.adapterRegistry.resolve(protocol, transport, encapsulation, outerTransport);
+    return this.adapterRegistry.resolve(protocol, protocolTransport, encapsulation, outerTransport);
   }
 
   public updatePolicy(candidate: unknown): Result<CorePolicy> {
