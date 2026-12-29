@@ -1,4 +1,4 @@
-import { AdapterRegistry, parseIp } from '../dist/index.js';
+import { AdapterRegistry, parseIp } from 'cyber-core';
 
 const registry = new AdapterRegistry();
 registry.registerProtocol({
