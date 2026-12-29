@@ -44,6 +44,8 @@ const BACKEND_ID_PATTERN = /^[a-z][a-z0-9-]{1,63}$/;
 const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/;
 const HEX_PATTERN = /^[0-9a-f]{64}$/;
 const MAX_STRING_BYTES = 1024;
+const MAX_CONSUMED_NONCES = 4096;
+const MAX_PENDING_NONCES = 4096;
 
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
@@ -179,6 +181,16 @@ export class P256NativeAttestationVerifier {
     private readonly policy: NativeAttestationPolicy
   ) {}
 
+  private readonly consumedNonces = new Map<string, number>();
+  private readonly pendingNonces = new Set<string>();
+
+  private pruneConsumedNonces(nowEpochMillis: number): void {
+    const cutoff = nowEpochMillis - this.policy.maxAgeMs - this.policy.maxFutureSkewMs;
+    for (const [nonce, consumedAt] of this.consumedNonces) {
+      if (consumedAt < cutoff) this.consumedNonces.delete(nonce);
+    }
+  }
+
   static async fromSpki(
     publicKeySpki: Uint8Array,
     policy: NativeAttestationPolicy
@@ -249,17 +261,37 @@ export class P256NativeAttestationVerifier {
         return err(new CoreError(CoreErrorCode.HANDSHAKE_UNVERIFIED, 'Native attestation verification failed.'));
       }
 
-      const signature = decodeBase64Url(evidence.signatureBase64Url, 64);
-      const serialized = serializeNativeAttestationPayload(payload);
-      const valid = await globalThis.crypto.subtle.verify(
-        { name: 'ECDSA', hash: 'SHA-256' },
-        this.publicKey,
-        toArrayBuffer(signature),
-        toArrayBuffer(serialized)
-      );
-      return valid
-        ? ok(undefined)
-        : err(new CoreError(CoreErrorCode.HANDSHAKE_UNVERIFIED, 'Native attestation verification failed.'));
+      this.pruneConsumedNonces(nowEpochMillis);
+      const nonce = payload.challengeNonce;
+      if (this.consumedNonces.has(nonce) || this.pendingNonces.has(nonce) ||
+          this.pendingNonces.size >= MAX_PENDING_NONCES) {
+        return err(new CoreError(CoreErrorCode.HANDSHAKE_UNVERIFIED, 'Native attestation verification failed.'));
+      }
+
+      this.pendingNonces.add(nonce);
+      try {
+        const signature = decodeBase64Url(evidence.signatureBase64Url, 64);
+        const serialized = serializeNativeAttestationPayload(payload);
+        const valid = await globalThis.crypto.subtle.verify(
+          { name: 'ECDSA', hash: 'SHA-256' },
+          this.publicKey,
+          toArrayBuffer(signature),
+          toArrayBuffer(serialized)
+        );
+        if (!valid) {
+          return err(new CoreError(CoreErrorCode.HANDSHAKE_UNVERIFIED, 'Native attestation verification failed.'));
+        }
+        if (this.consumedNonces.size >= MAX_CONSUMED_NONCES) {
+          this.pruneConsumedNonces(nowEpochMillis);
+          if (this.consumedNonces.size >= MAX_CONSUMED_NONCES) {
+            return err(new CoreError(CoreErrorCode.HANDSHAKE_UNVERIFIED, 'Native attestation verification failed.'));
+          }
+        }
+        this.consumedNonces.set(nonce, nowEpochMillis);
+        return ok(undefined);
+      } finally {
+        this.pendingNonces.delete(nonce);
+      }
     } catch {
       return err(new CoreError(CoreErrorCode.HANDSHAKE_UNVERIFIED, 'Native attestation verification failed.'));
     }
