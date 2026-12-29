@@ -19,7 +19,7 @@ The target distribution is a public, reusable CYBER Core library plus a separate
 - `benchmarks/` — Reproducible in-memory offline microbenchmarks.
 - `src/` — Bilingual (AR/EN) engineering workbench UI decoupled from core policy logic.
 
-## Verification Commands
+## Package Build\n\nThe isolated package artifact is built and smoke-tested in CI:\n\n```bash\nnpm run build:cyber-core\nnpm run test:cyber-core\n```\n\nSee `packages/cyber-core/README.md` and `docs/PACKAGE_DISTRIBUTION.md`. This internal package directory is not yet independently installable from the GitHub repository root.\n\n## Verification Commands
 
 Install the exact dependency graph recorded in the committed lockfile:
 
@@ -35,7 +35,7 @@ npm run build
 
 **Lockfile status:** `bun.lock` is committed. CI uses `bun install --frozen-lockfile` and fails closed if the manifest and lockfile disagree. To intentionally update dependencies, run `bun install --ignore-scripts`, review the lockfile diff and vulnerability audit, then commit both manifest and lockfile together.
 
-## Documentation
+## License\n\nThe public CYBER source is licensed under Apache-2.0. Third-party dependencies and future native VPN engines retain their own licenses; see `LICENSE` and the package distribution plan.\n\n## Documentation
 See `docs/IMPLEMENTATION_STATUS.md`, `docs/THREAT_MODEL.md`, `docs/CRYPTOGRAPHY.md`, `docs/ANDROID_INTEGRATION.md`, `docs/WIREGUARD_INTEGRATION.md`, and `docs/LIMITATIONS.md`.
 
 
