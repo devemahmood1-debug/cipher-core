@@ -135,6 +135,7 @@ test('CyberCore: protocol adapter context receives fresh session IDs and monoton
       };
     },
   });
+  core.registerTransport(udpTransport);
 
   const first = await core.connectWithProtocol('WIREGUARD', 'UDP', {});
   const second = await core.connectWithProtocol('WIREGUARD', 'UDP', {});
