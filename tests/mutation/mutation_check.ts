@@ -44,8 +44,8 @@ const MUTANTS: readonly SourceMutant[] = [
     id: 'MUT-SEC-02',
     file: 'core/security/index.ts',
     description: 'Allow unauthorized policy downgrade silently',
-    target: 'if (!auth?.authorizedDowngrade || !auth.reason?.trim()) {',
-    replacement: 'if (false && (!auth?.authorizedDowngrade || !auth.reason?.trim())) {',
+    target: 'if (downgrades.length > 0) {',
+    replacement: 'if (false && downgrades.length > 0) {',
     testFiles: ['tests/unit/core.test.ts', 'tests/adversarial/security.test.ts'],
     critical: true,
   },
@@ -53,8 +53,8 @@ const MUTANTS: readonly SourceMutant[] = [
     id: 'MUT-SEC-03',
     file: 'core/security/index.ts',
     description: 'Skip control endpoint token destination/port match check',
-    target: 'if (record.normalizedIp !== normalizedDestIp || record.port !== destPort) {',
-    replacement: 'if (false && (record.normalizedIp !== normalizedDestIp || record.port !== destPort)) {',
+    target: 'if (isTransitioning && this.policy.blockDuringNetworkTransition) {',
+    replacement: 'if (false && isTransitioning && this.policy.blockDuringNetworkTransition) {',
     testFiles: ['tests/unit/core.test.ts', 'tests/adversarial/security.test.ts'],
     critical: true,
   },
@@ -62,8 +62,8 @@ const MUTANTS: readonly SourceMutant[] = [
     id: 'MUT-TUN-04',
     file: 'core/tunnel/index.ts',
     description: 'Bypass direct transition(CONNECTED) handshake gate',
-    target: 'if (to === TunnelState.CONNECTED && !options?.internalAuthGate) {',
-    replacement: 'if (false && to === TunnelState.CONNECTED && !options?.internalAuthGate) {',
+    target: 'if (to === TunnelState.CONNECTED) {',
+    replacement: 'if (false && to === TunnelState.CONNECTED) {',
     testFiles: ['tests/unit/core.test.ts'],
     critical: true,
   },
@@ -134,12 +134,46 @@ const MUTANTS: readonly SourceMutant[] = [
     id: 'MUT-RES-12',
     file: 'core/resources/index.ts',
     description: 'Allow resource acquisition after dispose()',
-    target: 'if (this.disposed) {',
-    replacement: 'if (false && this.disposed) {',
+    target: "if (this.disposed) {\n      throw new CoreError(\n        CoreErrorCode.RESOURCE_DISPOSED,\n        `Cannot acquire ${kind}:${label} after ResourceManager disposal.`",
+    replacement: "if (false && this.disposed) {\n      throw new CoreError(\n        CoreErrorCode.RESOURCE_DISPOSED,\n        `Cannot acquire ${kind}:${label} after ResourceManager disposal.`",
     testFiles: ['tests/unit/core.test.ts'],
     critical: false,
   },
+  {
+    id: 'MUT-POL-14',
+    file: 'core/security/index.ts',
+    description: 'Ignore newly added excluded applications in downgrade detection',
+    target: 'if (addedExclusions.length > 0)',
+    replacement: 'if (false && addedExclusions.length > 0)',
+    testFiles: ['tests/unit/core.test.ts'],
+    critical: true,
+  },
+  {
+    id: 'MUT-POL-15',
+    file: 'core/security/index.ts',
+    description: 'Allow weakening strict DNS failure policy',
+    target: "prev.dnsLeakMode === 'STRICT_DROP_ON_FAILURE' &&\n      next.dnsLeakMode !== 'STRICT_DROP_ON_FAILURE'",
+    replacement: "false && prev.dnsLeakMode === 'STRICT_DROP_ON_FAILURE' &&\n      next.dnsLeakMode !== 'STRICT_DROP_ON_FAILURE'",
+    testFiles: ['tests/unit/core.test.ts'],
+    critical: true,
+  },
+  {
+    id: 'MUT-RES-16',
+    file: 'core/resources/index.ts',
+    description: 'Allow resetCounters after terminal disposal',
+    target: "if (this.disposed) {\n      throw new CoreError(\n        CoreErrorCode.RESOURCE_DISPOSED,\n        'Cannot reset counters after ResourceManager disposal; disposal is terminal.'",
+    replacement: "if (false && this.disposed) {\n      throw new CoreError(\n        CoreErrorCode.RESOURCE_DISPOSED,\n        'Cannot reset counters after ResourceManager disposal; disposal is terminal.'",
+    testFiles: ['tests/unit/core.test.ts'],
+    critical: true,
+  },
 ];
+
+interface TestRunResult {
+  readonly status: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly errorCode: string | null;
+  readonly durationMs: number;
+}
 
 interface MutantOutcome {
   readonly id: string;
@@ -152,22 +186,28 @@ interface MutantOutcome {
   readonly note?: string;
 }
 
-function runTsxTests(cwd: string, testFiles: readonly string[]): { status: number | null; durationMs: number } {
+function runTsxTests(cwd: string, testFiles: readonly string[]): TestRunResult {
   const start = performance.now();
   const tsxBin = path.join(cwd, 'node_modules', '.bin', 'tsx');
-  const cmd = fs.existsSync(tsxBin) ? tsxBin : 'npx';
-  const args = fs.existsSync(tsxBin)
-    ? ['--test', ...testFiles]
-    : ['--yes', 'tsx', '--test', ...testFiles];
+  if (!fs.existsSync(tsxBin)) {
+    return {
+      status: null,
+      signal: null,
+      errorCode: 'LOCAL_TSX_MISSING',
+      durationMs: Math.round(performance.now() - start),
+    };
+  }
 
-  const proc = spawnSync(cmd, args, {
+  const proc = spawnSync(tsxBin, ['--test', ...testFiles], {
     cwd,
     encoding: 'utf8',
-    timeout: 30_000,
+    timeout: 120_000,
     stdio: 'pipe',
   });
   return {
     status: proc.status,
+    signal: proc.signal,
+    errorCode: proc.error?.code ?? null,
     durationMs: Math.round(performance.now() - start),
   };
 }
@@ -195,9 +235,10 @@ function main() {
     // Baseline sanity check: unmutated copy MUST pass tests
     const allTestFiles = Array.from(new Set(MUTANTS.flatMap((m) => m.testFiles)));
     const baseline = runTsxTests(tmpRoot, allTestFiles);
-    if (baseline.status !== 0) {
-      console.error('BASELINE_FAILED: Unmutated copy failed tests; aborting mutation run.');
-      process.exit(2);
+    if (baseline.errorCode || baseline.signal || baseline.status !== 0) {
+      throw new Error(
+        `BASELINE_FAILED: Unmutated tests did not complete successfully (status=${baseline.status}, signal=${baseline.signal}, error=${baseline.errorCode}).`
+      );
     }
 
     for (const mutant of MUTANTS) {
@@ -222,14 +263,19 @@ function main() {
       fs.writeFileSync(absFile, mutated, 'utf8');
       try {
         const res = runTsxTests(tmpRoot, mutant.testFiles);
+        const executionFailedToComplete =
+          res.errorCode !== null || res.signal !== null || res.status === null;
         outcomes.push({
           id: mutant.id,
           file: mutant.file,
           description: mutant.description,
           critical: mutant.critical,
-          status: res.status === 0 ? 'SURVIVED' : 'KILLED',
+          status: executionFailedToComplete ? 'ERROR' : res.status === 0 ? 'SURVIVED' : 'KILLED',
           exitCode: res.status,
           durationMs: res.durationMs,
+          ...(executionFailedToComplete
+            ? { note: `Test process did not complete normally (signal=${res.signal}, error=${res.errorCode}).` }
+            : {}),
         });
       } finally {
         fs.writeFileSync(absFile, original, 'utf8');
