@@ -9,6 +9,7 @@ import { ResourceManager, type ResourceSnapshot } from './resources/index.js';
 import { RoutingEngine, type RoutingEngineInput, type RoutingPlan } from './routing/index.js';
 import { SecurityEngine } from './security/index.js';
 import { TunnelEngine, type BackendKind, type TunnelBackendDriver, type TunnelEngineOptions, type TunnelState, type TransitionRecord } from './tunnel/index.js';
+import { createNativeAttestationSessionId } from './tunnel/native-attestation.js';
 
 export interface CyberCoreResourceLimits {
   readonly maxActiveResources?: number;
@@ -54,6 +55,7 @@ export class CyberCore {
 
   private readonly subscriptions = new Set<() => void>();
   private disposed = false;
+  private sessionEpoch = 0;
   private disposePromise: Promise<CyberCoreDisposeResult> | null = null;
 
   constructor(options: CyberCoreOptions = {}) {
@@ -260,9 +262,30 @@ export class CyberCore {
     const validation = this.validateProtocolConfig(protocol, config);
     if (!validation.ok) return err(validation.error);
 
+    if (this.sessionEpoch >= Number.MAX_SAFE_INTEGER) {
+      return err(new CoreError(
+        CoreErrorCode.INVALID_CONFIG,
+        'Protocol session epoch is exhausted; create a new CYBER Core instance.'
+      ));
+    }
+
+    let sessionId: string;
+    try {
+      sessionId = createNativeAttestationSessionId();
+    } catch {
+      return err(new CoreError(
+        CoreErrorCode.CRYPTO_UNAVAILABLE,
+        'Secure random generation is unavailable for protocol session binding.'
+      ));
+    }
+
+    this.sessionEpoch += 1;
     const context: ProtocolAdapterContext = Object.freeze({
       protocol,
       protocolTransport,
+      sessionId,
+      sessionEpoch: this.sessionEpoch,
+      networkGeneration: this.network.getSnapshot().lastSeq,
       ...(options.encapsulation ? { encapsulation: options.encapsulation } : {}),
       ...(options.outerTransport ? { outerTransport: options.outerTransport } : {}),
     });

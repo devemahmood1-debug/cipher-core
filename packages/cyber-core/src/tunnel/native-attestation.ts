@@ -174,6 +174,11 @@ export function createNativeAttestationNonce(): string {
   return encodeBase64Url(nonce);
 }
 
+/** Creates an opaque per-connection identifier from 256 bits of secure randomness. */
+export function createNativeAttestationSessionId(): string {
+  return createNativeAttestationNonce();
+}
+
 export class P256NativeAttestationVerifier {
   private constructor(
     private readonly publicKey: CryptoKey,
