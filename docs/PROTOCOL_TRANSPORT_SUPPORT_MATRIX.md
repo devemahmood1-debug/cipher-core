@@ -34,3 +34,13 @@ Every component must report one of:
 - `UNSUPPORTED` — incompatible with the selected protocol/platform combination.
 
 The library must fail closed when a requested combination is unsupported or unimplemented. Never silently substitute a different protocol or transport.
+
+## Inner transport vs encapsulation underlay
+
+The registry treats a protocol's native transport and an encapsulation's outer transport as separate values. For example, WireGuard uses UDP natively; a WSTunnel wrapper can carry those UDP datagrams over an outer TCP stream. The compatibility query is therefore:
+
+```typescript
+core.resolveAdapter('WIREGUARD', 'UDP', 'WSTUNNEL', 'TCP');
+```
+
+A positive result means only that the declared combination is structurally compatible. It still returns `executable: false`; it does not mean WSTunnel or a WireGuard-over-TCP data plane is implemented. The outer TCP transport must be separately registered and declare compatibility with the protocol/encapsulation path.
