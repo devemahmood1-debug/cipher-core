@@ -23,10 +23,12 @@ The package is self-contained under `packages/cyber-core`; its `prepare` script 
 ## API example
 
 ```typescript
-import { AdapterRegistry, parseIp } from 'cyber-core';
+import { CyberCore, parseIp } from 'cyber-core';
 
-const registry = new AdapterRegistry();
+const cyber = new CyberCore();
 const address = parseIp('1.1.1.1');
+// A live connection requires a verified native backend.
+await cyber.dispose();
 ```
 
 The adapter registry checks declared protocol/transport/encapsulation compatibility. It never trusts a plugin's self-reported implementation status and always returns `executable: false`. Only a separately verified native backend attestation path may authorize a live session.
