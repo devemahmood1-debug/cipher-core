@@ -36,7 +36,10 @@ The default simulated backend option remains disabled.
 | `getDiagnosticsEntries()` / `getRedactedDiagnosticsExport()` | Read bounded, redacted diagnostics. |
 | `getReconnectAttemptCount()` / `onDeviceSleep()` / `onDeviceResume()` | Coordinate bounded reconnect lifecycle. |
 | `onNetworkLoss()` / `reconnectWithBackoff()` | Coordinate network loss and bounded retry behavior. |
-| `registerProtocol()` | Register protocol compatibility metadata. |
+| `registerProtocol()` | Register protocol compatibility metadata only. |
+| `registerProtocolAdapter(plugin)` | Register a typed protocol config/backend factory plugin. |
+| `validateProtocolConfig(protocol, input)` | Validate config through a registered protocol plugin. |
+| `connectWithProtocol(protocol, protocolTransport, config, options)` | Check compatibility, create a backend driver, and delegate to the tunnel state machine. |
 | `registerTransport()` | Register transport compatibility metadata. |
 | `registerEncapsulation()` | Register encapsulation compatibility metadata. |
 | `listAdapters()` | Read a frozen snapshot of registered descriptors. |
@@ -77,3 +80,21 @@ Do not infer operational support from a protocol ID, descriptor, configuration v
 ## Disposal
 
 `dispose()` is idempotent. Concurrent calls share the same promise. It cancels reconnect attempts, disconnects the tunnel, disposes network state and resources, and clears registered diagnostic redaction secrets. Cleanup failures are returned in the disposal result where the resource manager can capture them.
+
+## Protocol adapter plugin contract
+
+Implement `ProtocolAdapterPlugin<TConfig>` when an application supplies a protocol-specific configuration validator and backend-driver factory:
+
+- `descriptor`: protocol ID, native transports, semantic version, and declared implementation status.
+- `validateConfig(input)`: validate untrusted configuration and return a typed `Result<TConfig>`.
+- `createBackendDriver(config, context)`: create a driver for the requested native transport/encapsulation combination.
+
+Register the plugin with `registerProtocolAdapter(plugin)`. Use `validateProtocolConfig(protocol, input)` for validation. Use `connectWithProtocol(protocol, protocolTransport, config, options)` to check the declared compatibility, validate the configuration, check the returned backend ID, and delegate to the tunnel state machine.
+
+The status `IMPLEMENTED_AND_TESTED` is a declaration required before the driver factory is called; it is not evidence. The driver must match the plugin descriptor ID. The tunnel engine remains authoritative: a JavaScript driver claiming `kind: 'REAL'` is rejected with `BACKEND_NOT_IMPLEMENTED` until the native attestation bridge exists. A simulated offline driver is accepted only when the application explicitly enables simulation for tests.
+
+Transport and encapsulation descriptors currently provide compatibility metadata. The protocol plugin is responsible for composing the actual native transport/encapsulation implementation. No live UDP, TCP, TLS, WebSocket, or WSTunnel implementation is bundled by this contract.
+
+### Plugin trust
+
+Plugins execute inside the host application's process. They are trusted application code, not sandboxed extensions. Do not load arbitrary remote plugins or pass secrets to plugins that the application does not trust. Runtime shape checks reject malformed plugin results, but they do not sandbox plugin code or prove its implementation is secure.

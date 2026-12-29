@@ -31,7 +31,7 @@ const state = cyber.getState();
 await cyber.dispose();
 ```
 
-The adapter registry checks declared protocol/transport/encapsulation compatibility. It never trusts a plugin's self-reported implementation status and always returns `executable: false`. Only a separately verified native backend attestation path may authorize a live session.
+The adapter registry checks declared protocol/transport/encapsulation compatibility. A `ProtocolAdapterPlugin<TConfig>` can validate a protocol configuration and create a backend driver, but it runs as trusted application code and is not sandboxed. The registry never treats plugin metadata as proof; only a separately verified native backend attestation path may authorize a live session.
 
 ## Architecture and support
 

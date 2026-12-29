@@ -65,6 +65,7 @@ jobs:
             tests/unit/core.test.ts \
             tests/unit/adapter-registry.test.ts \
             tests/unit/cyber-core.test.ts \
+            tests/unit/protocol-adapter-plugin.test.ts \
             tests/integration/lifecycle.test.ts \
             tests/property/invariants.test.ts \
             tests/fuzz/parsers.test.ts \

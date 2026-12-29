@@ -1,7 +1,7 @@
-import { AdapterRegistry, type AdapterDescriptor, type CompatibilityResult, type EncapsulationAdapterDescriptor, type ProtocolAdapterDescriptor, type TransportAdapterDescriptor, type EncapsulationId, type ProtocolId, type TransportId } from './adapters/index.js';
+import { AdapterRegistry, type AdapterDescriptor, type CompatibilityResult, type EncapsulationAdapterDescriptor, type ProtocolAdapterDescriptor, type ProtocolAdapterPlugin, type ProtocolAdapterContext, type TransportAdapterDescriptor, type EncapsulationId, type ProtocolId, type TransportId } from './adapters/index.js';
 import { ConnectionManager, type BackoffConfig } from './connection/index.js';
 import { DnsEngine, type DnsConfig } from './dns/index.js';
-import { CoreError, CoreErrorCode, type Result } from './errors.js';
+import { CoreError, CoreErrorCode, err, type Result } from './errors.js';
 import { DiagnosticsEngine, type DiagnosticsOptions, type LogEntry, type LogLevel } from './diagnostics/index.js';
 import { NetworkStateEngine, type NetworkSnapshot } from './network/index.js';
 import { type CorePolicy } from './policy/index.js';
@@ -42,6 +42,7 @@ export interface CyberCoreDisposeResult {
  */
 export class CyberCore {
   private readonly adapterRegistry: AdapterRegistry;
+  private readonly protocolPlugins = new Map<ProtocolId, ProtocolAdapterPlugin<unknown>>();
   private readonly diagnostics: DiagnosticsEngine;
   private readonly resources: ResourceManager;
   private readonly tunnel: TunnelEngine;
@@ -157,6 +158,157 @@ export class CyberCore {
   ): ReturnType<ConnectionManager['reconnectWithBackoff']> {
     this.assertActive();
     return this.connection.reconnectWithBackoff(options);
+  }
+
+  public registerProtocolAdapter<TConfig>(plugin: ProtocolAdapterPlugin<TConfig>): void {
+    this.assertActive();
+    if (!plugin || typeof plugin.validateConfig !== 'function' ||
+        typeof plugin.createBackendDriver !== 'function') {
+      throw new TypeError('Protocol adapter plugin must provide validateConfig and createBackendDriver.');
+    }
+
+    const protocol = plugin.descriptor.protocol;
+    this.adapterRegistry.registerProtocol(plugin.descriptor);
+    const descriptor = this.adapterRegistry.list().find(
+      (candidate): candidate is ProtocolAdapterDescriptor =>
+        candidate.kind === 'PROTOCOL' && candidate.protocol === protocol
+    );
+    if (!descriptor) {
+      throw new CoreError(
+        CoreErrorCode.INVALID_CONFIG,
+        'Protocol adapter descriptor could not be registered.'
+      );
+    }
+
+    // Snapshot immutable metadata while retaining the plugin's method receiver.
+    // The host application still owns/trusts the plugin implementation itself.
+    const registeredPlugin: ProtocolAdapterPlugin<unknown> = Object.freeze({
+      descriptor,
+      validateConfig: (input: unknown) => plugin.validateConfig(input),
+      createBackendDriver: (config: unknown, context: ProtocolAdapterContext) =>
+        plugin.createBackendDriver(config as TConfig, context),
+    });
+    this.protocolPlugins.set(descriptor.protocol, registeredPlugin);
+  }
+
+  public validateProtocolConfig(protocol: ProtocolId, input: unknown): Result<unknown> {
+    this.assertActive();
+    const plugin = this.protocolPlugins.get(protocol);
+    if (!plugin) {
+      return err(new CoreError(
+        CoreErrorCode.BACKEND_NOT_IMPLEMENTED,
+        `No protocol adapter is registered for ${protocol}.`
+      ));
+    }
+    try {
+      const result = plugin.validateConfig(input);
+      if (!result || typeof result !== 'object' || typeof result.ok !== 'boolean') {
+        return err(new CoreError(
+          CoreErrorCode.COMPONENT_CRASH,
+          `Protocol adapter ${plugin.descriptor.id} returned an invalid configuration result.`
+        ));
+      }
+      return result;
+    } catch {
+      return err(new CoreError(
+        CoreErrorCode.COMPONENT_CRASH,
+        `Protocol adapter ${plugin.descriptor.id} threw while validating its configuration.`
+      ));
+    }
+  }
+
+  public async connectWithProtocol(
+    protocol: ProtocolId,
+    protocolTransport: TransportId,
+    config: unknown,
+    options: {
+      readonly encapsulation?: EncapsulationId;
+      readonly outerTransport?: TransportId;
+      readonly timeoutMs?: number;
+    } = {}
+  ): Promise<Result<TunnelState>> {
+    this.assertActive();
+
+    const plugin = this.protocolPlugins.get(protocol);
+    if (!plugin) {
+      return err(new CoreError(
+        CoreErrorCode.BACKEND_NOT_IMPLEMENTED,
+        `No executable protocol adapter is registered for ${protocol}.`
+      ));
+    }
+
+    if (plugin.descriptor.status !== 'IMPLEMENTED_AND_TESTED') {
+      return err(new CoreError(
+        CoreErrorCode.BACKEND_NOT_IMPLEMENTED,
+        `Protocol adapter ${plugin.descriptor.id} is not declared as implemented and tested.`
+      ));
+    }
+
+    const compatibility = this.adapterRegistry.resolve(
+      protocol,
+      protocolTransport,
+      options.encapsulation,
+      options.outerTransport
+    );
+    if (!compatibility.compatible) {
+      return err(new CoreError(
+        CoreErrorCode.INVALID_CONFIG,
+        `Requested protocol/transport combination is incompatible (${compatibility.reason}).`
+      ));
+    }
+
+    const validation = this.validateProtocolConfig(protocol, config);
+    if (!validation.ok) return err(validation.error);
+
+    const context: ProtocolAdapterContext = Object.freeze({
+      protocol,
+      protocolTransport,
+      ...(options.encapsulation ? { encapsulation: options.encapsulation } : {}),
+      ...(options.outerTransport ? { outerTransport: options.outerTransport } : {}),
+    });
+
+    let driverResult: Result<TunnelBackendDriver>;
+    try {
+      driverResult = await plugin.createBackendDriver(validation.value, context);
+    } catch {
+      return err(new CoreError(
+        CoreErrorCode.COMPONENT_CRASH,
+        `Protocol adapter ${plugin.descriptor.id} threw while creating its backend driver.`
+      ));
+    }
+
+    if (!driverResult || typeof driverResult !== 'object' ||
+        typeof driverResult.ok !== 'boolean') {
+      return err(new CoreError(
+        CoreErrorCode.COMPONENT_CRASH,
+        `Protocol adapter ${plugin.descriptor.id} returned an invalid backend result.`
+      ));
+    }
+    if (!driverResult.ok) return err(driverResult.error);
+
+    const driver = driverResult.value as unknown;
+    if (!driver || typeof driver !== 'object' ||
+        typeof (driver as TunnelBackendDriver).backendId !== 'string' ||
+        typeof (driver as TunnelBackendDriver).prepare !== 'function' ||
+        typeof (driver as TunnelBackendDriver).connect !== 'function' ||
+        typeof (driver as TunnelBackendDriver).verifyHandshake !== 'function' ||
+        typeof (driver as TunnelBackendDriver).teardown !== 'function' ||
+        !['REAL', 'SIMULATED_OFFLINE'].includes((driver as TunnelBackendDriver).kind)) {
+      return err(new CoreError(
+        CoreErrorCode.COMPONENT_CRASH,
+        `Protocol adapter ${plugin.descriptor.id} returned a malformed backend driver.`
+      ));
+    }
+    if ((driver as TunnelBackendDriver).backendId !== plugin.descriptor.id) {
+      return err(new CoreError(
+        CoreErrorCode.INVALID_CONFIG,
+        'Protocol adapter returned a backend driver with a mismatched backend ID.'
+      ));
+    }
+
+    // TunnelEngine remains the sole authority for connection state and rejects
+    // JavaScript REAL drivers until native backend attestation is available.
+    return this.tunnel.connect(driver as TunnelBackendDriver, options.timeoutMs);
   }
 
   public registerProtocol(descriptor: ProtocolAdapterDescriptor): void {
