@@ -30,7 +30,7 @@ This repository is an offline core/workbench, not a production VPN. It has no li
 
 ## Dependency and verification risk
 
-- The repository currently has no committed `bun.lock`. CI bootstraps one from semver ranges and warns, so that run is not reproducible until the generated lockfile is committed.
+- `bun.lock` is committed and CI uses `bun install --frozen-lockfile`; dependency graph changes therefore require an explicit reviewed lockfile diff and audit.
 - Mutation outcomes count a mutant as KILLED only after a normal test-process exit with a non-zero status. Spawn failures, signals, and timeouts are ERROR, never KILLED.
 - CI must complete successfully before any source-level verification claim is made.
 
