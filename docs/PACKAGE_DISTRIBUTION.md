@@ -11,7 +11,7 @@ The legacy `core/` paths are thin compatibility re-exports so the existing workb
 The package is installable directly from its monorepo subdirectory with pnpm 12+:
 
 ```bash
-pnpm add "github:devemahmood1-debug/cipher-core#path:/packages/cyber-core"
+pnpm add "github:devemahmood1-debug/cipher-core#path:/packages/cyber-core" --allow-build="cyber-core@git+https://github.com/devemahmood1-debug/cipher-core.git"
 ```
 
 Pin an immutable commit for production:
@@ -20,7 +20,7 @@ Pin an immutable commit for production:
 pnpm add "github:devemahmood1-debug/cipher-core#<commit-sha>&path:/packages/cyber-core"
 ```
 
-The package's `prepare` script compiles its own self-contained source to NodeNext ESM JavaScript and TypeScript declarations. Build-time dependency: TypeScript only. Runtime dependencies: none. CI verifies the actual Git subdirectory install from the immutable workflow commit, plus runtime and type-level consumer use.
+The package's `prepare` script compiles its own self-contained source to NodeNext ESM JavaScript and TypeScript declarations. pnpm blocks Git dependency build scripts by default, so the install command allowlists this repository's package only. Build-time dependency: TypeScript. Runtime dependencies: none. CI verifies the actual Git subdirectory install from the immutable workflow commit, plus runtime and type-level consumer use.
 
 ## Registry publication blockers
 
