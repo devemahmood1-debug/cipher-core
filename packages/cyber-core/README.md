@@ -18,7 +18,7 @@ For reproducible production builds, pin an immutable commit:
 pnpm add "github:devemahmood1-debug/cipher-core#<commit-sha>&path:/packages/cyber-core"
 ```
 
-The package's `prepare` lifecycle builds its ESM runtime and TypeScript declarations from the source contained in this directory. The package is self-contained; it does not depend on files outside `packages/cyber-core`.
+The package ships its verified ESM runtime and TypeScript declarations under `dist/`, so a Git install does not need to execute build scripts. The source and build output are kept in sync by CI. The package is self-contained; it does not depend on files outside `packages/cyber-core`.
 
 ## API example
 
