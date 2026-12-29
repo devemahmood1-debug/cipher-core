@@ -125,19 +125,24 @@ class WireGuardBackendController private constructor(
             return failedFuture(IllegalArgumentException("WireGuard configuration size is invalid."))
         }
 
-        return submit {
-            try {
-                ensureOpen()
-                val parsed = ByteArrayInputStream(configCopy).use { Config.parse(it) }
-                require(parsed.peers.isNotEmpty()) { "WireGuard configuration must contain at least one peer." }
+        return try {
+            CompletableFuture.supplyAsync({
+                try {
+                    ensureOpen()
+                    val parsed = ByteArrayInputStream(configCopy).use { Config.parse(it) }
+                    require(parsed.peers.isNotEmpty()) { "WireGuard configuration must contain at least one peer." }
 
-                val newState = backend.setState(tunnel, Tunnel.State.UP, parsed)
-                check(newState == Tunnel.State.UP) { "WireGuard backend did not enter UP state." }
-                currentConfig.set(parsed)
-                snapshotInternal()
-            } finally {
-                configCopy.fill(0)
-            }
+                    val newState = backend.setState(tunnel, Tunnel.State.UP, parsed)
+                    check(newState == Tunnel.State.UP) { "WireGuard backend did not enter UP state." }
+                    currentConfig.set(parsed)
+                    snapshotInternal()
+                } finally {
+                    configCopy.fill(0)
+                }
+            }, executor)
+        } catch (error: RejectedExecutionException) {
+            configCopy.fill(0)
+            failedFuture(error)
         }
     }
 
