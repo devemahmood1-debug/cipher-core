@@ -1,0 +1,49 @@
+name: Android Adapter CI
+
+on:
+  push:
+    paths:
+      - "android-adapters/**"
+      - ".github/workflows/android-adapter-ci.yml"
+  pull_request:
+    paths:
+      - "android-adapters/**"
+      - ".github/workflows/android-adapter-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-adapter-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wireguard-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          api-level: 36
+          build-tools: "36.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Verify Android adapter build and unit tests
+        working-directory: android-adapters
+        run: |
+          gradle --no-daemon --stacktrace             :cyber-core-android:assembleDebug             :cyber-core-android:testDebugUnitTest
