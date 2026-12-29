@@ -173,31 +173,54 @@ export class AdapterRegistry {
     }));
   }
 
-  public resolve(protocol: ProtocolId, transport: TransportId, encapsulation?: EncapsulationId): CompatibilityResult {
+  public resolve(
+    protocol: ProtocolId,
+    protocolTransport: TransportId,
+    encapsulation?: EncapsulationId,
+    outerTransport?: TransportId
+  ): CompatibilityResult {
     const protocolAdapter = this.protocols.get(protocol);
     if (!protocolAdapter) {
       return { compatible: false, executable: false, reason: 'UNKNOWN_PROTOCOL' };
     }
-    const transportAdapter = this.transports.get(transport);
-    if (!transportAdapter) {
+
+    const innerTransportAdapter = this.transports.get(protocolTransport);
+    if (!innerTransportAdapter) {
       return { compatible: false, executable: false, reason: 'UNKNOWN_TRANSPORT' };
     }
-    if (!protocolAdapter.supportedTransports.includes(transport) ||
-        !transportAdapter.compatibleProtocols.includes(protocol)) {
+    if (!protocolAdapter.supportedTransports.includes(protocolTransport) ||
+        !innerTransportAdapter.compatibleProtocols.includes(protocol)) {
       return { compatible: false, executable: false, reason: 'PROTOCOL_TRANSPORT_MISMATCH' };
     }
 
-    if (encapsulation) {
-      const encapsulationAdapter = this.encapsulations.get(encapsulation);
-      if (!encapsulationAdapter) {
-        return { compatible: false, executable: false, reason: 'UNKNOWN_ENCAPSULATION' };
-      }
-      if (!encapsulationAdapter.compatibleProtocols.includes(protocol) ||
-          !encapsulationAdapter.underlyingTransports.includes(transport)) {
+    if (!encapsulation) {
+      if (outerTransport !== undefined) {
         return { compatible: false, executable: false, reason: 'ENCAPSULATION_MISMATCH' };
       }
+      return { compatible: true, executable: false, reason: 'COMPATIBLE_BUT_NOT_ATTESTED' };
     }
 
+    const encapsulationAdapter = this.encapsulations.get(encapsulation);
+    if (!encapsulationAdapter) {
+      return { compatible: false, executable: false, reason: 'UNKNOWN_ENCAPSULATION' };
+    }
+    if (!outerTransport ||
+        !encapsulationAdapter.compatibleProtocols.includes(protocol) ||
+        !encapsulationAdapter.underlyingTransports.includes(outerTransport)) {
+      return { compatible: false, executable: false, reason: 'ENCAPSULATION_MISMATCH' };
+    }
+
+    const outerTransportAdapter = this.transports.get(outerTransport);
+    if (!outerTransportAdapter) {
+      return { compatible: false, executable: false, reason: 'UNKNOWN_TRANSPORT' };
+    }
+    if (!outerTransportAdapter.compatibleProtocols.includes(protocol)) {
+      return { compatible: false, executable: false, reason: 'ENCAPSULATION_MISMATCH' };
+    }
+
+    // protocolTransport is the protocol's native/inner transport (e.g. UDP
+    // for WireGuard); outerTransport is the stream/datagram carrying the
+    // encapsulated traffic (e.g. TCP for a WSTunnel adapter).
     return { compatible: true, executable: false, reason: 'COMPATIBLE_BUT_NOT_ATTESTED' };
   }
 
