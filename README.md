@@ -27,7 +27,7 @@ import { CyberCore, parseIp } from 'cyber-core';
 
 const cyber = new CyberCore();
 const address = parseIp('1.1.1.1');
-// A live connection requires a verified native backend.
+const state = cyber.getState();
 await cyber.dispose();
 ```
 
