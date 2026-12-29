@@ -117,6 +117,55 @@ test('Protocol plugin: caller-supplied REAL driver cannot bypass native attestat
   await core.dispose();
 });
 
+test('Protocol plugin: malformed validation and backend results fail closed', async () => {
+  const validationCore = new CyberCore();
+  const invalidValidation: ProtocolAdapterPlugin<unknown> = {
+    descriptor: {
+      id: 'invalid-validation-plugin',
+      version: '1.0.0',
+      kind: 'PROTOCOL',
+      protocol: 'WIREGUARD',
+      status: 'CONFIG_VALIDATION_ONLY',
+      supportedTransports: ['UDP'],
+    },
+    validateConfig() {
+      return null as never;
+    },
+    createBackendDriver() {
+      return null as never;
+    },
+  };
+  validationCore.registerProtocolAdapter(invalidValidation);
+  const validation = validationCore.validateProtocolConfig('WIREGUARD', {});
+  assert.equal(validation.ok, false);
+  if (!validation.ok) assert.equal(validation.error.code, CoreErrorCode.COMPONENT_CRASH);
+  await validationCore.dispose();
+
+  const backendCore = new CyberCore();
+  const invalidBackend: ProtocolAdapterPlugin<unknown> = {
+    descriptor: {
+      id: 'invalid-backend-plugin',
+      version: '1.0.0',
+      kind: 'PROTOCOL',
+      protocol: 'WIREGUARD',
+      status: 'IMPLEMENTED_AND_TESTED',
+      supportedTransports: ['UDP'],
+    },
+    validateConfig() {
+      return ok({});
+    },
+    createBackendDriver() {
+      return null as never;
+    },
+  };
+  backendCore.registerProtocolAdapter(invalidBackend);
+  backendCore.registerTransport(udp);
+  const backend = await backendCore.connectWithProtocol('WIREGUARD', 'UDP', {});
+  assert.equal(backend.ok, false);
+  if (!backend.ok) assert.equal(backend.error.code, CoreErrorCode.COMPONENT_CRASH);
+  await backendCore.dispose();
+});
+
 test('Protocol plugin: backend ID must match its registered adapter identity', async () => {
   const core = new CyberCore();
   const plugin: ProtocolAdapterPlugin<{ endpoint: string }> = {
