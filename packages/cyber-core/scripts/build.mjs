@@ -31,19 +31,7 @@ run('esbuild', [
   `--outfile=${join(distRoot, 'index.js')}`,
 ]);
 
-run('tsc', [
-  '--declaration',
-  '--emitDeclarationOnly',
-  '--strict',
-  '--skipLibCheck',
-  '--target', 'ES2022',
-  '--module', 'ESNext',
-  '--moduleResolution', 'Bundler',
-  '--lib', 'ES2022,DOM',
-  '--rootDir', 'core',
-  '--outDir', join(distRoot, 'types'),
-  'core/index.ts',
-]);
+run('tsc', ['-p', 'packages/cyber-core/tsconfig.json']);
 
 function patchDeclarationTree(directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
