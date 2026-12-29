@@ -186,7 +186,8 @@ export class P256NativeAttestationVerifier {
     if (!globalThis.crypto?.subtle) {
       throw new CoreError(CoreErrorCode.CRYPTO_UNAVAILABLE, 'WebCrypto is unavailable for native attestation.');
     }
-    if (!Number.isSafeInteger(policy.maxAgeMs) || policy.maxAgeMs <= 0 ||
+    if (!policy || typeof policy !== 'object' ||
+        !Number.isSafeInteger(policy.maxAgeMs) || policy.maxAgeMs <= 0 ||
         !Number.isSafeInteger(policy.maxFutureSkewMs) || policy.maxFutureSkewMs < 0) {
       throw new CoreError(CoreErrorCode.INVALID_CONFIG, 'Native attestation freshness policy is invalid.');
     }
