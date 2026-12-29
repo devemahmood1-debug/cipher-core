@@ -31,7 +31,7 @@ const state = cyber.getState();
 await cyber.dispose();
 ```
 
-The registry currently validates declared compatibility only. It never trusts a plugin's self-reported implementation status and always returns `executable: false`. Real VPN execution requires a separately verified native backend and attestation path.
+The `CyberCore` facade composes the platform-neutral engines. Its registry currently validates declared compatibility only; see the full [public API contract](../../docs/CYBER_CORE_API.md). It never trusts a plugin's self-reported implementation status and always returns `executable: false`. Real VPN execution requires a separately verified native backend and attestation path.
 
 ## Included
 
