@@ -119,12 +119,14 @@ function validateContext(context: NativeAttestationContext): void {
   if (!FINGERPRINT_PATTERN.test(context.peerFingerprintSha256)) {
     throw new TypeError('Invalid peer fingerprint.');
   }
-  if (![
-    'WIREGUARD_NOISE_IK',
-    'OPENVPN_TLS_SESSION',
-    'ANDROID_IKEV2_PROFILE_CONNECTED',
-  ].includes(context.evidenceType)) {
-    throw new TypeError('Unsupported native evidence type.');
+  const evidenceByProtocol: Readonly<Record<string, NativeProtocolEvidenceType>> = {
+    WIREGUARD: 'WIREGUARD_NOISE_IK',
+    OPENVPN: 'OPENVPN_TLS_SESSION',
+    IKEV2_IPSEC: 'ANDROID_IKEV2_PROFILE_CONNECTED',
+  };
+  const expectedEvidenceType = evidenceByProtocol[context.protocolId];
+  if (!expectedEvidenceType || context.evidenceType !== expectedEvidenceType) {
+    throw new TypeError('Native evidence type does not match the selected protocol.');
   }
 }
 
