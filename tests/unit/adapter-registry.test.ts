@@ -36,6 +36,15 @@ test('AdapterRegistry: separates protocol, transport, and encapsulation axes', (
     executable: false,
     reason: 'IMPLEMENTATION_NOT_VERIFIED',
   });
+  registry.registerTransport({
+    id: 'tcp-stream',
+    version: '1.0.0',
+    kind: 'TRANSPORT',
+    transport: 'TCP',
+    mode: 'STREAM',
+    status: 'ARCHITECTURE_ONLY',
+    compatibleProtocols: ['OPENVPN'],
+  });
   assert.deepEqual(registry.resolve('WIREGUARD', 'TCP'), {
     compatible: false,
     executable: false,
