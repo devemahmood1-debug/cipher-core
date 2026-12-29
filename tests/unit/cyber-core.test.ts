@@ -47,6 +47,37 @@ test('CyberCore: adapter compatibility never becomes executable from metadata', 
   });
 });
 
+test('CyberCore: models WireGuard UDP inside a separate WSTunnel TCP underlay', () => {
+  const core = new CyberCore();
+  core.registerProtocol(protocol);
+  core.registerTransport(udpTransport);
+  core.registerTransport({
+    id: 'tcp-underlay',
+    version: '1.0.0',
+    kind: 'TRANSPORT',
+    transport: 'TCP',
+    mode: 'STREAM',
+    status: 'ARCHITECTURE_ONLY',
+    compatibleProtocols: ['WIREGUARD'],
+  });
+  core.registerEncapsulation({
+    id: 'wstunnel',
+    version: '1.0.0',
+    kind: 'ENCAPSULATION',
+    encapsulation: 'WSTUNNEL',
+    status: 'ARCHITECTURE_ONLY',
+    compatibleProtocols: ['WIREGUARD'],
+    underlyingTransports: ['TCP'],
+  });
+
+  assert.deepEqual(core.resolveAdapter('WIREGUARD', 'UDP', 'WSTUNNEL', 'TCP'), {
+    compatible: true,
+    executable: false,
+    reason: 'COMPATIBLE_BUT_NOT_ATTESTED',
+  });
+  assert.equal(core.listAdapters().length, 4);
+});
+
 test('CyberCore: missing backend fails closed and cannot mark CONNECTED', async () => {
   const core = new CyberCore();
   const result = await core.connect();
