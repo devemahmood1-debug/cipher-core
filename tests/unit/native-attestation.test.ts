@@ -93,7 +93,9 @@ test('P-256 native attestation: rejects stale, future, and tampered signatures',
   const future = await verifier.verify(futureEvidence, context, 10_500);
   assert.equal(future.ok, false);
 
-  const signatureBytes = Uint8Array.from(atob(evidence.signatureBase64Url.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  const normalizedSignature = evidence.signatureBase64Url.replace(/-/g, '+').replace(/_/g, '/');
+  const paddedSignature = normalizedSignature + '='.repeat((4 - (normalizedSignature.length % 4)) % 4);
+  const signatureBytes = Uint8Array.from(atob(paddedSignature), c => c.charCodeAt(0));
   signatureBytes[0] ^= 0x01;
   const tampered: NativeAttestationEvidence = {
     ...evidence,
