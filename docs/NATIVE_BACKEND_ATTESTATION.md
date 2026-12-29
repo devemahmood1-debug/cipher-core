@@ -66,6 +66,19 @@ Any parse, signature, identity, freshness, or generation failure must fail close
 
 ## Protocol-specific evidence
 
+### WireGuard evidence gap
+
+The documented public Android `Backend` API exposes tunnel state and `getStatistics()`. The documented `Statistics` API exposes per-peer RX/TX counters, but does not document a latest-handshake timestamp. Therefore `Tunnel.State.UP` is not proof of a completed peer handshake, and the public statistics API alone is not sufficient for the proposed handshake attestation.
+
+Before enabling a REAL WireGuard driver, the Android adapter must prove one of these paths:
+- obtain the expected peer's latest authenticated handshake timestamp from a supported, maintained native API/UAPI path; or
+- perform a protocol-appropriate challenge/response through the tunnel and verify authenticated peer-specific receive evidence with a documented security argument.
+
+Do not infer handshake success from service state, a configured endpoint, or a TX counter. If neither evidence path can be obtained reliably from the selected backend, keep the REAL-driver gate closed.
+
+References: [WireGuard Backend API](https://javadoc.io/static/com.wireguard.android/tunnel/1.0.20260102/com/wireguard/android/backend/Backend.html), [WireGuard Statistics API](https://javadoc.io/static/com.wireguard.android/tunnel/1.0.20260102/com/wireguard/android/backend/Statistics.html), [GoBackend](https://javadoc.io/static/com.wireguard.android/tunnel/1.0.20260102/com/wireguard/android/backend/GoBackend.html).
+
+
 Use one protocol-neutral envelope with explicit evidence subtypes:
 
 - **WireGuard:** native WireGuard engine reports a recent authenticated Noise IK handshake for the expected peer.
