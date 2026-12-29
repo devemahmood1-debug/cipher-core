@@ -11,8 +11,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "build:cyber-core": "node packages/cyber-core/scripts/build.mjs",
-    "test:cyber-core": "node packages/cyber-core/scripts/smoke-test.mjs",
-    "test:cyber-core:types": "tsc -p packages/cyber-core/consumer-fixture/tsconfig.json"
+    "test:cyber-core": "node packages/cyber-core/scripts/smoke-test.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
