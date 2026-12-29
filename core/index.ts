@@ -11,3 +11,5 @@ export * from './security';
 export * from './keys';
 export * from './connection';
 export * from './server';
+
+export * from './adapters';
