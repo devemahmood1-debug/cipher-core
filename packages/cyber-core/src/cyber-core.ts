@@ -1,0 +1,183 @@
+import { AdapterRegistry, type CompatibilityResult, type EncapsulationAdapterDescriptor, type ProtocolAdapterDescriptor, type TransportAdapterDescriptor, type EncapsulationId, type ProtocolId, type TransportId } from './adapters/index.js';
+import { ConnectionManager, type BackoffConfig } from './connection/index.js';
+import { DnsEngine, type DnsConfig } from './dns/index.js';
+import { CoreError, CoreErrorCode, type Result } from './errors.js';
+import { DiagnosticsEngine, type DiagnosticsOptions } from './diagnostics/index.js';
+import { NetworkStateEngine, type NetworkSnapshot } from './network/index.js';
+import { type CorePolicy } from './policy/index.js';
+import { ResourceManager } from './resources/index.js';
+import { RoutingEngine, type RoutingEngineInput, type RoutingPlan } from './routing/index.js';
+import { SecurityEngine } from './security/index.js';
+import { TunnelEngine, type TunnelBackendDriver, type TunnelEngineOptions, type TunnelState } from './tunnel/index.js';
+
+export interface CyberCoreResourceLimits {
+  readonly maxActiveResources?: number;
+  readonly maxReleasedHistory?: number;
+}
+
+export interface CyberCoreOptions {
+  readonly policy?: CorePolicy;
+  readonly diagnostics?: DiagnosticsOptions;
+  readonly resourceLimits?: CyberCoreResourceLimits;
+  readonly tunnel?: Omit<TunnelEngineOptions, 'diagnostics' | 'resources'>;
+  readonly backoff?: BackoffConfig;
+}
+
+export interface CyberCoreDisposeResult {
+  readonly tunnel: Result<TunnelState>;
+  readonly resources: {
+    readonly released: number;
+    readonly failures: number;
+    readonly errors: readonly CoreError[];
+  };
+}
+
+/**
+ * Public composition root for the platform-neutral CYBER Core.
+ *
+ * This class wires existing engines together; it does not implement a VPN
+ * protocol, create sockets/TUN devices, install OS routes, or attest a backend.
+ * A missing backend fails closed. A caller-supplied JavaScript REAL backend is
+ * rejected by TunnelEngine until a trusted native attestation bridge exists.
+ */
+export class CyberCore {
+  public readonly adapters: AdapterRegistry;
+  public readonly diagnostics: DiagnosticsEngine;
+  public readonly resources: ResourceManager;
+  public readonly tunnel: TunnelEngine;
+  public readonly security: SecurityEngine;
+  public readonly network: NetworkStateEngine;
+  public readonly routing: RoutingEngine;
+  public readonly dns: DnsEngine;
+  public readonly connection: ConnectionManager;
+
+  private disposed = false;
+  private disposePromise: Promise<CyberCoreDisposeResult> | null = null;
+
+  constructor(options: CyberCoreOptions = {}) {
+    this.adapters = new AdapterRegistry();
+    this.diagnostics = new DiagnosticsEngine(options.diagnostics);
+    this.resources = new ResourceManager(
+      options.resourceLimits?.maxActiveResources,
+      options.resourceLimits?.maxReleasedHistory
+    );
+    this.network = new NetworkStateEngine();
+    this.tunnel = new TunnelEngine({
+      ...options.tunnel,
+      diagnostics: this.diagnostics,
+      resources: this.resources,
+    });
+    this.security = new SecurityEngine(options.policy, { diagnostics: this.diagnostics });
+    this.routing = new RoutingEngine();
+    this.dns = new DnsEngine();
+    this.connection = new ConnectionManager(this.tunnel, options.backoff, this.network);
+  }
+
+  public isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  public getState(): TunnelState {
+    return this.tunnel.getState();
+  }
+
+  public getPolicy(): CorePolicy {
+    return this.security.getPolicy();
+  }
+
+  public getNetworkSnapshot(): NetworkSnapshot {
+    return this.network.getSnapshot();
+  }
+
+  public registerProtocol(descriptor: ProtocolAdapterDescriptor): void {
+    this.assertActive();
+    this.adapters.registerProtocol(descriptor);
+  }
+
+  public registerTransport(descriptor: TransportAdapterDescriptor): void {
+    this.assertActive();
+    this.adapters.registerTransport(descriptor);
+  }
+
+  public registerEncapsulation(descriptor: EncapsulationAdapterDescriptor): void {
+    this.assertActive();
+    this.adapters.registerEncapsulation(descriptor);
+  }
+
+  public resolveAdapter(
+    protocol: ProtocolId,
+    transport: TransportId,
+    encapsulation?: EncapsulationId
+  ): CompatibilityResult {
+    this.assertActive();
+    return this.adapters.resolve(protocol, transport, encapsulation);
+  }
+
+  public updatePolicy(candidate: unknown): Result<CorePolicy> {
+    this.assertActive();
+    return this.security.updatePolicy(candidate);
+  }
+
+  public buildRoutingPlan(input: RoutingEngineInput): Result<RoutingPlan> {
+    this.assertActive();
+    return this.routing.buildPlan(input);
+  }
+
+  public validateDnsConfig(config: DnsConfig): Result<DnsConfig> {
+    this.assertActive();
+    return this.dns.validateConfig(config);
+  }
+
+  public connect(
+    backend?: TunnelBackendDriver | null,
+    timeoutMs?: number
+  ): Promise<Result<TunnelState>> {
+    this.assertActive();
+    return this.tunnel.connect(backend, timeoutMs);
+  }
+
+  public disconnect(reason = 'Application requested disconnect'): Promise<Result<TunnelState>> {
+    if (this.disposePromise) {
+      return this.disposePromise.then((result) => result.tunnel);
+    }
+    return this.tunnel.disconnect(reason);
+  }
+
+  /**
+   * Idempotent terminal teardown. Concurrent callers share the same promise.
+   * It cancels reconnect attempts, disconnects the tunnel, disposes network
+   * state and resources, and clears registered diagnostic redaction secrets.
+   */
+  public dispose(): Promise<CyberCoreDisposeResult> {
+    if (this.disposePromise) return this.disposePromise;
+
+    this.disposed = true;
+    this.connection.cancelRetries();
+
+    this.disposePromise = (async (): Promise<CyberCoreDisposeResult> => {
+      const tunnel = await this.tunnel.disconnect('CYBER Core disposal');
+      this.network.dispose();
+      const resources = await this.resources.dispose();
+      this.diagnostics.clearRegisteredSecrets();
+      return Object.freeze({
+        tunnel,
+        resources: Object.freeze({
+          released: resources.released,
+          failures: resources.failures,
+          errors: Object.freeze([...resources.errors]),
+        }),
+      });
+    })();
+
+    return this.disposePromise;
+  }
+
+  private assertActive(): void {
+    if (this.disposed) {
+      throw new CoreError(
+        CoreErrorCode.RESOURCE_DISPOSED,
+        'CYBER Core instance has been disposed and cannot perform new operations.'
+      );
+    }
+  }
+}
