@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,7 +20,7 @@ function run(command, args) {
 }
 
 rmSync(distRoot, { recursive: true, force: true });
-mkdirSync(distRoot, { recursive: true });
+mkdirSync(distRoot, { recursive: true });\ncopyFileSync(join(repoRoot, 'LICENSE'), join(packageRoot, 'LICENSE'));
 
 run('esbuild', [
   'core/index.ts',
