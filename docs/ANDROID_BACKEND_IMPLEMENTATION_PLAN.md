@@ -45,21 +45,22 @@ References: [VpnManager](https://developer.android.com/reference/android/net/Vpn
 
 - Use the upstream OpenVPN 3 Core rather than writing another OpenVPN implementation.
 - Its transport selection is protocol-specific; UDP and TCP are distinct OpenVPN modes.
-- Android integration requires native C++/JNI/SWIG and TUN-builder lifecycle work. The TypeScript core must not pretend that a JS adapter alone provides this data plane.
+- Android integration requires native C++/JNI and `TunBuilderBase` lifecycle work. The TypeScript core must not pretend that a JS adapter alone provides this data plane.
+- **License gate:** upstream states OpenVPN 3 is distributed under AGPL-3.0 or MPL-2.0 (with an OpenSSL linking exception). A private-source Android app must not assume it can bundle the core without obligations. Select the applicable license path, review all linked dependencies, and complete a compliance review before integration or binary distribution.
 
-Upstream: [OpenVPN 3 Core](https://github.com/OpenVPN/openvpn3).
+Upstream: [OpenVPN 3 Core](https://github.com/OpenVPN/openvpn3), [OpenVPN 3 license](https://github.com/OpenVPN/openvpn3/blob/master/LICENSE.md), [TunBuilderBase](https://github.com/OpenVPN/openvpn3/blob/master/openvpn/tun/builder/base.hpp).
 
 ### WSTunnel
 
 - WSTunnel is not a VPN protocol and does not replace WireGuard encryption. It is an encapsulation/forwarding layer for traffic that is already protected by the VPN protocol.
 - The upstream project has a Rust library crate as well as a CLI. The existence of an Android CLI binary does not prove that running a child process inside a production Android app is safe or reliable.
-- The upstream workspace contains a Rust crate and CLI, but it does not provide a stable Android AAR/JNI contract. Upstream discussion has described embedding as requiring refactoring; later discussion points to library entrypoints, so the exact current API must be verified against a pinned release rather than assumed.
+- The upstream project is BSD-3-Clause and its workspace contains a Rust crate and CLI, but it does not provide a stable Android AAR/JNI contract. Upstream discussion has described embedding as requiring refactoring; later discussion points to library entrypoints, so the exact current API must be verified against a pinned release rather than assumed.
 - A reported Android binary issue in an upstream release involved an uninitialized Android NDK context. This is not proof that every release fails, but it makes an Android device proof-of-concept mandatory before choosing this implementation.
 - Preferred investigation path: a small Rust/JNI proof-of-concept against a pinned upstream commit, with explicit Android context initialization, start/stop, cancellation, bounded buffers, and descriptor ownership. Do not rely on executing a CLI sidecar as the production design.
 - Upstream documentation warns against relying on its shared embedded self-signed certificate. Production configuration must use an explicitly managed server trust root and verify the peer certificate.
 - A WireGuard-over-WSTunnel profile must route the WSTunnel server endpoint outside the VPN to prevent a routing loop, protect/bind its control socket to the intended underlying network, and validate MTU/fragmentation behavior.
 
-Upstream: [WSTunnel](https://github.com/erebe/wstunnel), [WSTunnel documentation](https://wstunnel.com/docs/).
+Upstream: [WSTunnel](https://github.com/erebe/wstunnel), [WSTunnel documentation](https://wstunnel.com/docs/), [upstream embedding discussion](https://github.com/erebe/wstunnel/discussions/353), [reported Android context issue](https://github.com/erebe/wstunnel/issues/501).
 
 ## Android application shell
 
