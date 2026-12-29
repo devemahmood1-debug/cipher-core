@@ -34,7 +34,7 @@ test('AdapterRegistry: separates protocol, transport, and encapsulation axes', (
   assert.deepEqual(registry.resolve('WIREGUARD', 'UDP'), {
     compatible: true,
     executable: false,
-    reason: 'IMPLEMENTATION_NOT_VERIFIED',
+    reason: 'COMPATIBLE_BUT_NOT_ATTESTED',
   });
   registry.registerTransport({
     id: 'tcp-stream',
@@ -48,7 +48,7 @@ test('AdapterRegistry: separates protocol, transport, and encapsulation axes', (
   assert.deepEqual(registry.resolve('WIREGUARD', 'TCP'), {
     compatible: false,
     executable: false,
-    reason: 'UNKNOWN_TRANSPORT',
+    reason: 'PROTOCOL_TRANSPORT_MISMATCH',
   });
   assert.deepEqual(registry.resolve('WIREGUARD', 'UDP', 'WSTUNNEL'), {
     compatible: false,
